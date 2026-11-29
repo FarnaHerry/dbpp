@@ -13,6 +13,11 @@ enum class ButtonTone {
 huxerui::View ActionButton(huxerui::View action, ButtonTone tone = ButtonTone::Default);
 huxerui::View CompactActionButton(huxerui::View action, ButtonTone tone = ButtonTone::Default,
                                   float height = 30.0F, float horizontal_padding = 10.0F);
+huxerui::View CompactIconButton(
+    const huxerui::ImageResource& icon, std::function<void()> on_click, bool enabled,
+    huxerui::StringVariant tooltip, ButtonTone tone = ButtonTone::Default,
+    float size = 28.0F, float icon_size = 15.0F,
+    std::optional<huxerui::Color> icon_tint = std::nullopt);
 huxerui::View CompactTextField(huxerui::View field, float height = 30.0F,
                                float horizontal_padding = 8.0F,
                                float font_size_px = dbpp::ui::font_size::kChip);
@@ -80,9 +85,11 @@ huxerui::View PasswordField(huxerui::State<huxerui::TextEditingValue> value,
 huxerui::View DialogCard(huxerui::View content);
 inline constexpr int kDefaultLoadingDelayMs = 200;
 huxerui::View LoadingState(huxerui::StringVariant label = {},
-                           int delay_ms = kDefaultLoadingDelayMs);
+                           int delay_ms = kDefaultLoadingDelayMs,
+                           huxerui::View action = {});
 huxerui::View LoadingOverlay(huxerui::View content, bool loading,
                              huxerui::StringVariant label = {},
-                             int delay_ms = kDefaultLoadingDelayMs);
+                             int delay_ms = kDefaultLoadingDelayMs,
+                             huxerui::View action = {});
 
 } // namespace dbpp::ui

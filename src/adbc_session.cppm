@@ -290,6 +290,14 @@ struct ResolvedRowIdentity {
   bool hidden_rowid_is_numeric = true;
 };
 
+struct SqlStatementSpan {
+  std::string sql;
+  std::size_t start_byte = 0;
+  std::size_t end_byte = 0;
+};
+
+[[nodiscard]] std::vector<SqlStatementSpan> SplitSqlStatementSpans(std::string_view script,
+                                                                   Dialect dialect);
 [[nodiscard]] std::vector<std::string> SplitSqlStatements(std::string_view script,
                                                           Dialect dialect);
 [[nodiscard]] std::string FormatSqlStatement(std::string_view sql,

@@ -14,32 +14,43 @@ namespace dbpp {
 
 namespace {
 
-bool HasExecutableSql(std::string_view text) {
-  std::size_t i = 0;
-  while (i < text.size()) {
+std::pair<std::size_t, std::size_t> TrimAsciiRange(std::string_view text, std::size_t begin,
+                                                   std::size_t end) {
+  while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])) != 0) {
+    ++begin;
+  }
+  while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])) != 0) {
+    --end;
+  }
+  return {begin, end};
+}
+
+std::size_t FindFirstExecutableSqlByte(std::string_view text, std::size_t begin, std::size_t end) {
+  std::size_t i = begin;
+  while (i < end) {
     const unsigned char c = static_cast<unsigned char>(text[i]);
     if (std::isspace(c) != 0) {
       ++i;
       continue;
     }
-    if (c == '-' && i + 1 < text.size() && text[i + 1] == '-') {
+    if (c == '-' && i + 1 < end && text[i + 1] == '-') {
       i += 2;
-      while (i < text.size() && text[i] != '\n') {
+      while (i < end && text[i] != '\n') {
         ++i;
       }
       continue;
     }
-    if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+    if (c == '/' && i + 1 < end && text[i + 1] == '*') {
       i += 2;
-      while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) {
+      while (i + 1 < end && !(text[i] == '*' && text[i + 1] == '/')) {
         ++i;
       }
-      i = (i + 1 < text.size()) ? i + 2 : text.size();
+      i = (i + 1 < end) ? i + 2 : end;
       continue;
     }
-    return true;
+    return i;
   }
-  return false;
+  return end;
 }
 
 std::string EnsureSemicolonTerminated(std::string sql) {
@@ -354,16 +365,17 @@ bool DumpTableDataSql(AdbcSession& session, const DbObject& obj,
 
 } // namespace
 
-std::vector<std::string> SplitSqlStatements(std::string_view script, Dialect dialect) {
+std::vector<SqlStatementSpan> SplitSqlStatementSpans(std::string_view script, Dialect dialect) {
+  std::size_t stmt_start = 0;
+  std::size_t i = 0;
   if (script.size() >= 3 && static_cast<unsigned char>(script[0]) == 0xEF &&
       static_cast<unsigned char>(script[1]) == 0xBB &&
       static_cast<unsigned char>(script[2]) == 0xBF) {
-    script.remove_prefix(3);
+    stmt_start = 3;
+    i = 3;
   }
 
-  std::vector<std::string> statements;
-  std::size_t stmt_start = 0;
-  std::size_t i = 0;
+  std::vector<SqlStatementSpan> spans;
   int head_words = 0;
   bool seen_create = false;
   bool in_trigger = false;
@@ -376,6 +388,17 @@ std::vector<std::string> SplitSqlStatements(std::string_view script, Dialect dia
     in_trigger = false;
     begin_depth = 0;
     case_depth = 0;
+  };
+  const auto emit_range = [&](std::size_t raw_start, std::size_t raw_end) {
+    const auto [t_start, t_end] = TrimAsciiRange(script, raw_start, raw_end);
+    const std::size_t first_exec = FindFirstExecutableSqlByte(script, t_start, t_end);
+    if (first_exec < t_end) {
+      spans.push_back(SqlStatementSpan{
+          .sql = std::string(script.substr(t_start, t_end - t_start)),
+          .start_byte = first_exec,
+          .end_byte = t_end,
+      });
+    }
   };
 
   while (i < script.size()) {
@@ -482,19 +505,23 @@ std::vector<std::string> SplitSqlStatements(std::string_view script, Dialect dia
       continue;
     }
     if (c == ';' && begin_depth == 0) {
-      const std::string_view piece = detail::AdbcTrimAscii(script.substr(stmt_start, i - stmt_start));
-      if (HasExecutableSql(piece)) {
-        statements.emplace_back(piece);
-      }
+      emit_range(stmt_start, i);
       stmt_start = i + 1;
       reset_stmt_state();
     }
     ++i;
   }
 
-  const std::string_view tail = detail::AdbcTrimAscii(script.substr(stmt_start));
-  if (HasExecutableSql(tail)) {
-    statements.emplace_back(tail);
+  emit_range(stmt_start, script.size());
+  return spans;
+}
+
+std::vector<std::string> SplitSqlStatements(std::string_view script, Dialect dialect) {
+  std::vector<SqlStatementSpan> spans = SplitSqlStatementSpans(script, dialect);
+  std::vector<std::string> statements;
+  statements.reserve(spans.size());
+  for (SqlStatementSpan& span : spans) {
+    statements.push_back(std::move(span.sql));
   }
   return statements;
 }

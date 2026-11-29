@@ -44,21 +44,15 @@ using namespace dbpp::ui;
   const SqlModel& sql_model = tab->sql;
   const std::vector<DbSession>& all_sessions = app.Get().sessions;
   const DbSession* session = nullptr;
-  bool has_live_session = false;
   for (const DbSession& open : all_sessions) {
-    if (open.session && !open.session->IsClosed()) {
-      has_live_session = true;
-    }
     if (open.id == tab->session_id) {
       session = &open;
+      break;
     }
   }
 
   const bool session_connected =
       session != nullptr && session->session && !session->session->IsClosed();
-  if (!session_connected && !has_live_session && profiles.Get().empty()) {
-    return TableEmptyState(app::strings::sql_conn_disconnected);
-  }
   const bool is_redis = session != nullptr && session->dialect == Dialect::Redis;
   const DatabaseBrand current_brand =
       session != nullptr
@@ -83,6 +77,12 @@ using namespace dbpp::ui;
     ExecuteSqlTabQuery(app, workspace, settings, tab_id, tasks, notify, loc, requested_page,
                        from_editor, override_page_size, std::move(bound_params));
   };
+  const auto execute_statements = [app, workspace, settings, tab_id, tasks, notify, loc](
+                                      std::vector<std::string> stmts,
+                                      std::vector<PreparedParamValue> bound_params = {}) {
+    ExecuteSqlTabStatements(app, workspace, settings, tab_id, tasks, notify, loc, std::move(stmts),
+                            0, 0, true, std::move(bound_params));
+  };
   const bool session_read_only = session != nullptr && session->read_only;
   const bool session_production = session != nullptr && session->production_mode;
   const Dialect active_dialect = session != nullptr ? session->dialect : Dialect::Generic;
@@ -92,64 +92,115 @@ using namespace dbpp::ui;
       session != nullptr ? SavedQueryConnectionKey(session->driver_path, session->uri)
                          : std::string{};
 
-  const auto run = [execute_query, workspace, tab_id, session_connected, is_redis,
-                    session_read_only, session_production, active_dialect, active_session_name,
-                    adbc_ptr = session_connected ? session->session : std::shared_ptr<AdbcSession>{},
-                    tasks, dialogs, notify, loc, theme_config, language_mode, system_dark] {
-    const WorkspaceTab* cur = workspace.Get().FindTab(tab_id);
-    if (cur == nullptr || !session_connected || !adbc_ptr) {
-      return;
-    }
-    const std::string sql_text = TrimmedSql(cur->sql.editor.text);
-    if (sql_text.empty()) {
-      return;
-    }
-    const bool is_write = !IsPureReadQuery(active_dialect, sql_text);
-    const auto proceed_execution = [execute_query, is_redis, adbc_ptr, sql_text, tasks, dialogs,
-                                    theme_config, language_mode, system_dark] {
-      if (!is_redis && HasLikelySqlParameters(sql_text)) {
-        tasks.Launch([adbc_ptr, sql_text, execute_query, dialogs, theme_config, language_mode,
-                      system_dark]() -> Task<void> {
-          const AdbcParamSchemaResult param_res = co_await adbc_ptr->sequence.Run(
-              [adbc_ptr, sql_text](std::stop_token) {
-                return InspectStatementParametersBlocking(*adbc_ptr, sql_text);
-              });
-          if (!param_res.supported || param_res.parameters.empty()) {
-            execute_query(0, true, 0, {});
-            co_return;
+  const auto launch_statements =
+      [execute_statements, session_connected, is_redis, session_read_only, session_production,
+       active_dialect, active_session_name,
+       adbc_ptr = session_connected ? session->session : std::shared_ptr<AdbcSession>{}, tasks,
+       dialogs, notify, loc, theme_config, language_mode,
+       system_dark](std::vector<std::string> stmts) {
+        if (!session_connected || !adbc_ptr || stmts.empty()) {
+          return;
+        }
+        bool is_write = false;
+        std::string preview_source = stmts.front();
+        for (const std::string& stmt : stmts) {
+          if (!IsPureReadQuery(active_dialect, stmt)) {
+            is_write = true;
+            break;
           }
-          dialogs.Show([params = param_res.parameters, execute_query, theme_config, language_mode,
-                        system_dark](DialogContext dialog) {
-            return WithDialogTheme(
-                theme_config, language_mode, system_dark,
-                SqlParametersDialog(dialog, params,
-                                    [execute_query](std::vector<PreparedParamValue> bound) {
-                                      execute_query(0, true, 0, std::move(bound));
-                                    }));
-          });
-        });
-        return;
-      }
-      execute_query(0, true, 0, {});
-    };
+        }
+        if (stmts.size() > 1) {
+          preview_source += " (+ " + std::to_string(stmts.size() - 1) + " more)";
+        }
 
-    if (is_write) {
-      RunGuardedWrite(
-          WriteGuardContext{
-              .read_only = session_read_only,
-              .production_mode = session_production,
-              .connection_name = active_session_name,
-              .dialogs = dialogs,
-              .notify = notify,
-              .loc = loc,
-              .theme_config = theme_config,
-              .language_mode = language_mode,
-              .system_dark = system_dark,
-          },
-          CompactSqlPreview(sql_text, 240), proceed_execution);
+        const auto proceed_execution = [execute_statements, is_redis, adbc_ptr, stmts, tasks,
+                                        dialogs, theme_config, language_mode, system_dark]() {
+          if (!is_redis && stmts.size() == 1 && HasLikelySqlParameters(stmts.front())) {
+            const std::string single_sql = stmts.front();
+            tasks.Launch([adbc_ptr, single_sql, stmts, execute_statements, dialogs, theme_config,
+                          language_mode, system_dark]() mutable -> Task<void> {
+              const AdbcParamSchemaResult param_res = co_await adbc_ptr->sequence.Run(
+                  [adbc_ptr, single_sql](std::stop_token) {
+                    return InspectStatementParametersBlocking(*adbc_ptr, single_sql);
+                  });
+              if (!param_res.supported || param_res.parameters.empty()) {
+                execute_statements(stmts, {});
+                co_return;
+              }
+              dialogs.Show([params = param_res.parameters, stmts, execute_statements, theme_config,
+                            language_mode, system_dark](DialogContext dialog) {
+                return WithDialogTheme(
+                    theme_config, language_mode, system_dark,
+                    SqlParametersDialog(
+                        dialog, params,
+                        [execute_statements, stmts](std::vector<PreparedParamValue> bound) {
+                          execute_statements(stmts, std::move(bound));
+                        }));
+              });
+            });
+            return;
+          }
+          execute_statements(stmts, {});
+        };
+
+        if (is_write) {
+          RunGuardedWrite(
+              WriteGuardContext{
+                  .read_only = session_read_only,
+                  .production_mode = session_production,
+                  .connection_name = active_session_name,
+                  .dialogs = dialogs,
+                  .notify = notify,
+                  .loc = loc,
+                  .theme_config = theme_config,
+                  .language_mode = language_mode,
+                  .system_dark = system_dark,
+              },
+              CompactSqlPreview(preview_source, 240), proceed_execution);
+          return;
+        }
+        proceed_execution();
+      };
+
+  const auto run_selected = [workspace, tab_id, active_dialect, session_connected, notify, loc,
+                             launch_statements] {
+    const WorkspaceTab* cur = workspace.Get().FindTab(tab_id);
+    if (cur == nullptr || !session_connected) {
       return;
     }
-    proceed_execution();
+    const std::string selected =
+        ExtractSelectedTextByLineCol(cur->sql.editor.text, cur->sql.code_selection);
+    std::vector<std::string> stmts;
+    for (SqlStatementSpan& span : SplitExecutableScriptSpans(selected, active_dialect)) {
+      if (!span.sql.empty()) {
+        stmts.push_back(std::move(span.sql));
+      }
+    }
+    if (stmts.empty()) {
+      if (notify) {
+        notify(loc.Get(app::strings::sql_no_executable_selected));
+      }
+      return;
+    }
+    launch_statements(std::move(stmts));
+  };
+
+  const auto run_all = [workspace, tab_id, active_dialect, session_connected, launch_statements] {
+    const WorkspaceTab* cur = workspace.Get().FindTab(tab_id);
+    if (cur == nullptr || !session_connected) {
+      return;
+    }
+    std::vector<std::string> stmts;
+    for (SqlStatementSpan& span :
+         SplitExecutableScriptSpans(cur->sql.editor.text, active_dialect)) {
+      if (!span.sql.empty()) {
+        stmts.push_back(std::move(span.sql));
+      }
+    }
+    if (stmts.empty()) {
+      return;
+    }
+    launch_statements(std::move(stmts));
   };
   const auto cancel_running = [adbc_ptr = session_connected ? session->session
                                                             : std::shared_ptr<AdbcSession>{}] {
@@ -161,30 +212,76 @@ using namespace dbpp::ui;
       session_connected ? session->session : std::shared_ptr<AdbcSession>{};
   const bool in_tx_now = live_adbc ? live_adbc->in_transaction : tx_active_state.Get();
 
+  const bool has_batch =
+      sql_model.batch_results.size() > 1 && sql_model.batch_summary != nullptr;
+  std::size_t active_batch_tab = 0;
+  std::size_t active_batch_item_idx = std::string::npos;
+  std::shared_ptr<const QueryResult> active_result = sql_model.result;
+  const std::unordered_map<std::string, float>* active_widths = &sql_model.column_widths;
+  std::int64_t footer_elapsed_us = sql_model.last_elapsed_us;
+  std::string footer_executed_sql = sql_model.last_executed_sql;
+  std::string active_status = sql_model.status;
+  if (has_batch) {
+    if (sql_model.active_batch_tab > 0 &&
+        sql_model.active_batch_tab <= sql_model.batch_results.size() &&
+        sql_model.batch_results[sql_model.active_batch_tab - 1].has_rows) {
+      active_batch_tab = sql_model.active_batch_tab;
+      active_batch_item_idx = active_batch_tab - 1;
+      const SqlBatchResultItem& active_item = sql_model.batch_results[active_batch_item_idx];
+      active_result = active_item.result;
+      active_widths = &active_item.column_widths;
+      footer_elapsed_us = active_item.elapsed_us;
+      footer_executed_sql = active_item.executed_sql;
+      active_status = active_item.status;
+    } else {
+      active_result = sql_model.batch_summary;
+      active_widths = &sql_model.batch_summary_widths;
+      std::int64_t sum_us = 0;
+      for (const SqlBatchResultItem& item : sql_model.batch_results) {
+        if (item.elapsed_us > 0) {
+          sum_us += item.elapsed_us;
+        }
+      }
+      footer_elapsed_us = sum_us > 0 ? sum_us : sql_model.last_elapsed_us;
+      footer_executed_sql = sql_model.last_executed_sql;
+      active_status = sql_model.status;
+    }
+  }
+
+  View cancel_action;
+  if (sql_model.running && !is_redis) {
+    cancel_action =
+        CompactActionButton(Button(app::strings::sql_cancel).OnClick(cancel_running),
+                            ButtonTone::Danger, 28.0F, 12.0F)
+            .Key("sql-cancel-btn");
+  }
+
   View result_view;
-  if (sql_model.running && !sql_model.result) {
-    result_view = LoadingState(app::strings::sql_running);
+  if (sql_model.running && !active_result) {
+    result_view = LoadingState(app::strings::sql_running, kDefaultLoadingDelayMs,
+                               std::move(cancel_action));
   } else {
     View base_result;
-    if (sql_model.result) {
-      const std::shared_ptr<const GridSnapshot> snapshot = sql_model.result->snapshot;
-      if (snapshot && !sql_model.result->columns.empty()) {
-        const std::uint64_t result_id = sql_model.result->id;
+    if (active_result) {
+      const std::shared_ptr<const GridSnapshot> snapshot = active_result->snapshot;
+      if (snapshot && !active_result->columns.empty()) {
+        const std::uint64_t result_id = active_result->id;
         DataTableOptions options{
             .rows = MakeRows(snapshot),
             .columns = BuildReadOnlyColumns(
-                sql_model.result->columns, snapshot, sql_model.column_widths,
-                spec.colors.on_surface, semantic.null_text,
-                sql_model.paginated ? SafePageOffset(sql_model.page,
-                                                     sql_model.page_size > 0
-                                                         ? sql_model.page_size
-                                                         : (settings ? settings->default_page_size.Get()
-                                                                     : kDefaultPageSize))
-                                    : 0,
+                active_result->columns, snapshot, *active_widths, spec.colors.on_surface,
+                semantic.null_text,
+                (!has_batch && sql_model.paginated)
+                    ? SafePageOffset(sql_model.page,
+                                     sql_model.page_size > 0
+                                         ? sql_model.page_size
+                                         : (settings ? settings->default_page_size.Get()
+                                                     : kDefaultPageSize))
+                    : 0,
                 spec.colors.on_surface_variant,
                 [snapshot, menu, dialogs, clipboard, notify, loc, theme_config, language_mode,
-                 system_dark, cols = sql_model.result->columns](Point pos, std::size_t row_idx,
-                                                               std::size_t col_idx) {
+                 system_dark, cols = active_result->columns](Point pos, std::size_t row_idx,
+                                                             std::size_t col_idx) {
                   const GridRow* gr = RowAt(snapshot, row_idx);
                   if (gr == nullptr || col_idx >= gr->values.size()) {
                     return;
@@ -221,27 +318,92 @@ using namespace dbpp::ui;
             .sort = std::nullopt,
             .selected_cell = std::nullopt,
         };
-        base_result = DataTable(std::move(options))
-                          .On<DataTableEvents::ColumnResized>(
-                              [workspace, tab_id, result_id](const DataTableColumnResize& resize) {
-                                workspace.Update([&](WorkspaceModel& ws) {
-                                  if (WorkspaceTab* target = ws.FindTab(tab_id);
-                                      target != nullptr && target->sql.result &&
-                                      target->sql.result->id == result_id) {
-                                    target->sql.column_widths[resize.column_id] = resize.width;
-                                  }
-                                });
-                              })
-                          .With(Border{semantic.border_subtle, 1.0F})
-                          .Key("sql-result-" + std::to_string(result_id));
+        base_result =
+            DataTable(std::move(options))
+                .On<DataTableEvents::ColumnResized>(
+                    [workspace, tab_id, result_id, has_batch,
+                     active_batch_item_idx](const DataTableColumnResize& resize) {
+                      workspace.Update([&](WorkspaceModel& ws) {
+                        WorkspaceTab* target = ws.FindTab(tab_id);
+                        if (target == nullptr) {
+                          return;
+                        }
+                        if (active_batch_item_idx != std::string::npos &&
+                            active_batch_item_idx < target->sql.batch_results.size()) {
+                          auto& item = target->sql.batch_results[active_batch_item_idx];
+                          if (item.result && item.result->id == result_id) {
+                            item.column_widths[resize.column_id] = resize.width;
+                          }
+                        } else if (has_batch) {
+                          if (target->sql.batch_summary &&
+                              target->sql.batch_summary->id == result_id) {
+                            target->sql.batch_summary_widths[resize.column_id] = resize.width;
+                          }
+                        } else if (target->sql.result && target->sql.result->id == result_id) {
+                          target->sql.column_widths[resize.column_id] = resize.width;
+                        }
+                      });
+                    })
+                .With(Border{semantic.border_subtle, 1.0F})
+                .Key("sql-result-" + std::to_string(result_id));
       } else {
-        base_result = TableEmptyState(sql_model.status);
+        base_result = TableEmptyState(active_status);
       }
     } else {
       base_result = TableEmptyState(app::strings::sql_empty_prompt);
     }
-    result_view = LoadingOverlay(std::move(base_result), sql_model.running, app::strings::sql_running)
-                      .With(Grow(1.0F));
+
+    View result_body;
+    if (has_batch) {
+      Views tab_pills;
+      tab_pills.Add(
+          SchemaSectionPill(
+              loc.Fmt(app::strings::sql_batch_summary_tab, sql_model.batch_results.size()),
+              active_batch_tab == 0,
+              [workspace, tab_id] {
+                workspace.Update([tab_id](WorkspaceModel& ws) {
+                  if (WorkspaceTab* target = ws.FindTab(tab_id)) {
+                    target->sql.active_batch_tab = 0;
+                  }
+                });
+              },
+              spec, semantic)
+              .Key("sql-batch-tab-summary"));
+      for (std::size_t idx = 0; idx < sql_model.batch_results.size(); ++idx) {
+        const SqlBatchResultItem& item = sql_model.batch_results[idx];
+        if (!item.has_rows) {
+          continue;
+        }
+        const std::size_t tab_index = idx + 1;
+        tab_pills.Add(
+            SchemaSectionPill(
+                loc.Fmt(app::strings::sql_batch_result_tab, item.index),
+                active_batch_tab == tab_index,
+                [workspace, tab_id, tab_index] {
+                  workspace.Update([tab_id, tab_index](WorkspaceModel& ws) {
+                    if (WorkspaceTab* target = ws.FindTab(tab_id)) {
+                      target->sql.active_batch_tab = tab_index;
+                    }
+                  });
+                },
+                spec, semantic)
+                .Key("sql-batch-tab-" + std::to_string(item.index)));
+      }
+      View tab_bar =
+          ScrollView(Row{std::move(tab_pills)}
+                         .With(Spacing{6.0F}, CrossAlign{CrossAxisAlignment::Center}))
+              .ScrollAxis(Axis::Horizontal)
+              .With(Padding{EdgeInsets::Symmetric(6.0F, 2.0F)});
+      result_body =
+          Column{std::move(tab_bar), std::move(base_result).With(Grow(1.0F))}.With(
+              Grow(1.0F), Spacing{2.0F}, CrossAlign{CrossAxisAlignment::Stretch});
+    } else {
+      result_body = std::move(base_result);
+    }
+    result_view =
+        LoadingOverlay(std::move(result_body), sql_model.running, app::strings::sql_running,
+                       kDefaultLoadingDelayMs, std::move(cancel_action))
+            .With(Grow(1.0F));
   }
 
   const std::uint64_t cur_session_id = tab->session_id;
@@ -445,9 +607,10 @@ using namespace dbpp::ui;
           });
 
   const std::string status_display =
-      (!session_connected && sql_model.status.empty())
-          ? UseString(app::strings::sql_conn_disconnected)
-          : sql_model.status;
+      (!session_connected && active_status.empty())
+          ? UseString(tab->session_id == 0 ? app::strings::sql_select_connection
+                                           : app::strings::sql_conn_disconnected)
+          : active_status;
 
   const std::int64_t effective_page_size =
       sql_model.page_size > 0
@@ -521,8 +684,8 @@ using namespace dbpp::ui;
   }
 
   Views sql_footer_items;
-  sql_footer_items.Add(AuditDurationBadge(sql_model.last_elapsed_us));
-  sql_footer_items.Add(AuditCommandBadge(sql_model.last_executed_sql, notify));
+  sql_footer_items.Add(AuditDurationBadge(footer_elapsed_us));
+  sql_footer_items.Add(AuditCommandBadge(footer_executed_sql, notify));
   sql_footer_items.Add(Spacer());
   sql_footer_items.Add(Text(status_display)
                            .Style(TextStyle{Font::System(font_size::kCaption),
@@ -535,7 +698,7 @@ using namespace dbpp::ui;
     sql_footer_items.Add(CompactPagerControls(
         sql_model.page, std::nullopt, sql_model.has_next_page,
         !sql_model.running && session_connected && sql_model.paginated,
-        sql_model.result ? sql_model.result->id : 0,
+        active_result ? active_result->id : 0,
         [execute_query](std::int64_t target) { execute_query(target, false, 0); }, notify));
   }
   View sql_footer = BottomStatusBar(std::move(sql_footer_items));
@@ -557,7 +720,26 @@ using namespace dbpp::ui;
     });
   };
 
+  const bool has_selection =
+      !TrimmedSql(ExtractSelectedTextByLineCol(sql_model.editor.text, sql_model.code_selection))
+           .empty();
+  const bool has_any_sql =
+      !SplitExecutableScriptSpans(sql_model.editor.text, active_dialect).empty();
+
   Views header_items;
+  header_items.Add(
+      CompactIconButton(app::images::play_selection, run_selected,
+                        !sql_model.running && session_connected && has_selection,
+                        app::strings::sql_run_selected, ButtonTone::Default, 28.0F, 15.0F,
+                        semantic.success)
+          .Key("sql-run-selected-btn"));
+  header_items.Add(
+      CompactIconButton(app::images::play_all, run_all,
+                        !sql_model.running && session_connected && has_any_sql,
+                        app::strings::sql_run_all, ButtonTone::Primary, 28.0F, 15.0F)
+          .Key("sql-run-all-btn"));
+  header_items.Add(Spacer().With(
+      Grow(0.0F), Frame{.width = 4.0F, .min_width = 4.0F, .max_width = 4.0F}));
   header_items.Add(DatabaseIcon(current_brand, 18.0F));
   header_items.Add(Text(is_redis ? app::strings::sql_title_redis : app::strings::sql_title_sql,
                         TextRole::Title));
@@ -668,11 +850,29 @@ using namespace dbpp::ui;
     header_items.Add(
         CompactActionButton(
             Button(app::strings::sql_export)
-                .OnClick([menu, export_anchor, live_adbc, workspace, tab_id, picker, tasks, notify,
-                          loc] {
+                .OnClick([menu, export_anchor, live_adbc, workspace, tab_id, active_dialect, picker,
+                          tasks, notify, loc] {
                   const WorkspaceTab* cur = workspace.Get().FindTab(tab_id);
-                  const std::string sql_text =
-                      cur != nullptr ? TrimmedSql(cur->sql.editor.text) : std::string{};
+                  if (cur == nullptr) {
+                    return;
+                  }
+                  std::string sql_text;
+                  const std::string selected =
+                      ExtractSelectedTextByLineCol(cur->sql.editor.text, cur->sql.code_selection);
+                  const std::vector<SqlStatementSpan> selected_spans =
+                      SplitExecutableScriptSpans(selected, active_dialect);
+                  if (!selected_spans.empty()) {
+                    sql_text = selected_spans.front().sql;
+                  } else if (cur->sql.active_batch_tab > 0 &&
+                             cur->sql.active_batch_tab <= cur->sql.batch_results.size()) {
+                    sql_text = cur->sql.batch_results[cur->sql.active_batch_tab - 1].sql;
+                  } else {
+                    const std::vector<SqlStatementSpan> all_spans =
+                        SplitExecutableScriptSpans(cur->sql.editor.text, active_dialect);
+                    if (!all_spans.empty()) {
+                      sql_text = all_spans.front().sql;
+                    }
+                  }
                   if (sql_text.empty()) {
                     return;
                   }
@@ -695,38 +895,32 @@ using namespace dbpp::ui;
             .With(export_anchor)
             .Key("sql-export-btn"));
   }
-  if (sql_model.running && !is_redis) {
-    header_items.Add(CompactActionButton(Button(app::strings::sql_cancel).OnClick(cancel_running),
-                                         ButtonTone::Danger, 28.0F, 10.0F)
-                         .Key("sql-cancel-btn"));
-  }
-  header_items.Add(
-      CompactActionButton(
-          Button(sql_model.running ? app::strings::sql_running : app::strings::sql_run)
-              .OnClick(run)
-              .With(Enabled{!sql_model.running && session_connected}),
-          ButtonTone::Primary, 28.0F, 12.0F)
-          .Key("sql-run-btn"));
 
   return Column{
       Row{std::move(header_items)}
           .With(Padding{EdgeInsets::Symmetric(6.0F, 0.0F)},
                 CrossAlign{CrossAxisAlignment::Center}, Spacing{4.0F}),
-      MonospaceField(
-          TextField(sql_model.editor)
-              .Label(is_redis ? app::strings::sql_label_redis : app::strings::sql_label_sql)
-              .Placeholder(is_redis ? StringVariant(app::strings::sql_ph_redis)
-                                    : StringVariant("SELECT * FROM table;"))
-              .Variant(TextFieldVariant::Outlined)
-              .LineLimits(TextFieldLineLimits::MultiLine(4, 9))
-              .OnChanged([workspace, tab_id](const TextEditingValue& value) {
+      Row{
+          SqlCodeEditorWithGutter(
+              tab_id, sql_model.editor_revision, sql_model.editor.text, active_dialect,
+              !sql_model.running && session_connected,
+              [workspace, tab_id](std::string next_text) {
                 workspace.Update([&](WorkspaceModel& ws) {
                   if (WorkspaceTab* target = ws.FindTab(tab_id)) {
-                    target->sql.editor = value;
+                    target->sql.editor.text = std::move(next_text);
                   }
                 });
-              })
-              .With(Frame{.min_height = 96.0F}))
+              },
+              [workspace, tab_id](SqlCodeSelection sel) {
+                workspace.Update([tab_id, sel](WorkspaceModel& ws) {
+                  if (WorkspaceTab* target = ws.FindTab(tab_id)) {
+                    target->sql.code_selection = sel;
+                  }
+                });
+              },
+              launch_statements)
+              .With(Grow(1.0F)),
+      }
           .With(Padding{EdgeInsets::Symmetric(6.0F, 0.0F)}),
       MutedText(UseString(is_redis ? app::strings::sql_hint_redis : app::strings::sql_hint_sql))
           .With(Padding{EdgeInsets::Symmetric(6.0F, 0.0F)}),

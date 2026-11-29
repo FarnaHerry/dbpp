@@ -7,7 +7,7 @@
 #   * macOS：Homebrew llvm clang++ / libc++ + 生成 libc++.modules.json；
 #   * 通过 cmake/FindSQLite3.cmake（DBPP_USE_VENDORED_SQLITE3=ON）直接编译 Lib-SQLite
 #     内置 SQLite3，与 HuxerUI::SQLite 共用同一份 SQLite 源码，避免各平台依赖外部 sqlite3；
-#   * HuxerUI 与 Lib-SQLite 源码钉在 COMMIT，分别 clone 到 third_party/{huxerui,Lib-SQLite}/（已 gitignore）。
+#   * HuxerUI、Lib-SQLite 与 Lib-CodeEditor 源码钉在 COMMIT，分别 clone 到 third_party/{huxerui,Lib-SQLite,Lib-CodeEditor}/（已 gitignore）。
 
 name: build
 
@@ -37,6 +37,8 @@ env:
   HUXERUI_COMMIT: 'ee17f64ab47fe9f49ea3e60bffd7aa7ee554e8e2'
   LIB_SQLITE_REPO: 'https://github.com/FarnaHerry/Lib-SQLite.git'
   LIB_SQLITE_COMMIT: '882665a9772cc973b1cbfb7f491913703da1d636'
+  LIB_CODEEDITOR_REPO: 'https://github.com/FarnaHerry/Lib-CodeEditor.git'
+  LIB_CODEEDITOR_COMMIT: 'ee5b0cf8ac53f23f9816c1aedd52a6b90c3d696c'
 
 jobs:
   # ------------------------------------------------------------------ Linux
@@ -121,6 +123,8 @@ jobs:
           git -C third_party/huxerui checkout "$HUXERUI_COMMIT"
           git clone --filter=blob:none "$LIB_SQLITE_REPO" third_party/Lib-SQLite
           git -C third_party/Lib-SQLite checkout "$LIB_SQLITE_COMMIT"
+          git clone --filter=blob:none "$LIB_CODEEDITOR_REPO" third_party/Lib-CodeEditor
+          git -C third_party/Lib-CodeEditor checkout "$LIB_CODEEDITOR_COMMIT"
 
       - name: Configure
         run: |
@@ -300,6 +304,8 @@ jobs:
           git -C third_party/huxerui checkout "$HUXERUI_COMMIT"
           git clone --filter=blob:none "$LIB_SQLITE_REPO" third_party/Lib-SQLite
           git -C third_party/Lib-SQLite checkout "$LIB_SQLITE_COMMIT"
+          git clone --filter=blob:none "$LIB_CODEEDITOR_REPO" third_party/Lib-CodeEditor
+          git -C third_party/Lib-CodeEditor checkout "$LIB_CODEEDITOR_COMMIT"
 
       - name: Ensure CMake >= 4.4 and Ninja
         shell: pwsh
@@ -561,6 +567,8 @@ jobs:
           git -C third_party/huxerui checkout "$HUXERUI_COMMIT"
           git clone --filter=blob:none "$LIB_SQLITE_REPO" third_party/Lib-SQLite
           git -C third_party/Lib-SQLite checkout "$LIB_SQLITE_COMMIT"
+          git clone --filter=blob:none "$LIB_CODEEDITOR_REPO" third_party/Lib-CodeEditor
+          git -C third_party/Lib-CodeEditor checkout "$LIB_CODEEDITOR_COMMIT"
 
       - name: Install dependencies (brew llvm + cmake + ninja)
         run: |

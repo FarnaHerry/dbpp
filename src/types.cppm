@@ -519,8 +519,36 @@ struct QueryResult {
   bool truncated = false;
 };
 
+struct SqlBatchResultItem {
+  std::size_t index = 0;
+  std::string sql;
+  std::string executed_sql;
+  bool has_rows = false;
+  std::shared_ptr<const QueryResult> result;
+  std::unordered_map<std::string, float> column_widths;
+  std::int64_t affected = -1;
+  std::int64_t elapsed_us = 0;
+  std::string status;
+  std::string error;
+};
+
+struct SqlCodeSelection {
+  std::uint32_t start_line = 0;
+  std::uint32_t start_col = 0;
+  std::uint32_t end_line = 0;
+  std::uint32_t end_col = 0;
+
+  [[nodiscard]] bool IsEmpty() const noexcept {
+    return start_line == end_line && start_col == end_col;
+  }
+
+  bool operator==(const SqlCodeSelection&) const = default;
+};
+
 struct SqlModel {
   huxerui::TextEditingValue editor;
+  SqlCodeSelection code_selection;
+  std::uint64_t editor_revision = 0;
   std::string target_database;
   std::int64_t page_size = 0;
   std::int64_t page = 0;
@@ -536,6 +564,10 @@ struct SqlModel {
   bool running = false;
   std::string status;
   std::string error;
+  std::vector<SqlBatchResultItem> batch_results;
+  std::shared_ptr<const QueryResult> batch_summary;
+  std::unordered_map<std::string, float> batch_summary_widths;
+  std::size_t active_batch_tab = 0;
 };
 
 enum class WorkspaceTabKind {

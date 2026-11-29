@@ -468,6 +468,13 @@ huxerui::View TableDesignPage(
     huxerui::State<AppModel> app, huxerui::State<WorkspaceModel> workspace, std::uint64_t tab_id,
     huxerui::TaskScope tasks, NotifyFn notify, AppThemeConfig theme_config,
     LanguageMode language_mode, bool system_dark);
+void ExecuteSqlTabStatements(
+    const huxerui::State<AppModel>& app, const huxerui::State<WorkspaceModel>& workspace,
+    const std::shared_ptr<SettingsModel>& settings, std::uint64_t tab_id,
+    const huxerui::TaskScope& tasks, NotifyFn notify, const LocalizedCatalog& loc,
+    std::vector<std::string> statements, std::int64_t requested_page = 0,
+    std::int64_t override_page_size = 0, bool from_editor = true,
+    std::vector<PreparedParamValue> bound_params = {});
 void ExecuteSqlTabQuery(const huxerui::State<AppModel>& app,
                         const huxerui::State<WorkspaceModel>& workspace,
                         const std::shared_ptr<SettingsModel>& settings, std::uint64_t tab_id,
@@ -475,6 +482,19 @@ void ExecuteSqlTabQuery(const huxerui::State<AppModel>& app,
                         const LocalizedCatalog& loc, std::int64_t requested_page,
                         bool from_editor, std::int64_t override_page_size,
                         std::vector<PreparedParamValue> bound_params = {});
+std::int64_t Utf8ByteOffsetToUtf16Offset(std::string_view utf8, std::size_t byte_offset);
+std::size_t Utf16OffsetToUtf8ByteOffset(std::string_view utf8, std::int64_t utf16_offset);
+std::string ExtractSelectedTextByLineCol(std::string_view utf8,
+                                         const SqlCodeSelection& selection);
+std::vector<SqlStatementSpan> SplitExecutableScriptSpans(std::string_view script,
+                                                         Dialect dialect);
+std::vector<std::string> StatementsStartingOnLine(std::string_view script, Dialect dialect,
+                                                  std::uint32_t target_line);
+huxerui::View SqlCodeEditorWithGutter(
+    std::uint64_t tab_id, std::uint64_t editor_revision, const std::string& text,
+    Dialect dialect, bool can_execute, std::function<void(std::string)> on_text_changed,
+    std::function<void(SqlCodeSelection)> on_selection_changed,
+    std::function<void(std::vector<std::string>)> on_run_statements);
 huxerui::View SqlPage(huxerui::State<AppModel> app, huxerui::State<WorkspaceModel> workspace,
                       huxerui::State<std::vector<ConnectionProfile>> profiles,
                       huxerui::State<std::vector<SavedQuery>> saved_queries,

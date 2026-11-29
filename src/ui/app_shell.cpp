@@ -219,13 +219,9 @@ using namespace dbpp::ui;
     });
   };
 
-  const auto open_new_query = [app, workspace, notify, loc] {
+  const auto open_new_query = [app, workspace] {
     const DbSession* active_session = app.Get().ActiveSession();
-    if (active_session == nullptr) {
-      notify(loc.Get(app::strings::toast_select_connection_first));
-      return;
-    }
-    (void)OpenSqlTab(app, workspace, active_session->id);
+    (void)OpenSqlTab(app, workspace, active_session != nullptr ? active_session->id : 0);
   };
 
   const auto connect_profile = [app, workspace, tasks, notify](ConnectionProfile profile) {

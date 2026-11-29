@@ -6,6 +6,7 @@ compile_commands.json
 *.log
 /third_party/huxerui/
 /third_party/Lib-SQLite/
+/third_party/Lib-CodeEditor/
 /.huxerui/
 /dist/
 /dist-src/

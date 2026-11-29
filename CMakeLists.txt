@@ -56,6 +56,12 @@ else ()
     set(_dbpp_default_sqlite_lib_dir "${CMAKE_CURRENT_SOURCE_DIR}/../HuxerUI-libs/Lib-SQLite")
 endif ()
 set(DBPP_SQLITE_LIB_DIR "${_dbpp_default_sqlite_lib_dir}" CACHE PATH "HuxerUI Lib-SQLite source directory")
+if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Lib-CodeEditor/CMakeLists.txt")
+    set(_dbpp_default_codeeditor_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Lib-CodeEditor")
+else ()
+    set(_dbpp_default_codeeditor_dir "${CMAKE_CURRENT_SOURCE_DIR}/../HuxerUI-libs/Lib-CodeEditor")
+endif ()
+set(DBPP_CODEEDITOR_DIR "${_dbpp_default_codeeditor_dir}" CACHE PATH "HuxerUI Lib-CodeEditor source directory")
 set(DBPP_DATATABLE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Lib-DataTable" CACHE PATH "Lib-DataTable source directory")
 set(DBPP_ADBC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/adbc" CACHE PATH "Apache Arrow ADBC source directory")
 
@@ -68,6 +74,9 @@ if (NOT EXISTS "${DBPP_HUXERUI_DIR}/CMakeLists.txt")
 endif ()
 if (NOT EXISTS "${DBPP_SQLITE_LIB_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "DBPP_SQLITE_LIB_DIR does not contain a Lib-SQLite checkout: ${DBPP_SQLITE_LIB_DIR}")
+endif ()
+if (NOT EXISTS "${DBPP_CODEEDITOR_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "DBPP_CODEEDITOR_DIR does not contain a Lib-CodeEditor checkout: ${DBPP_CODEEDITOR_DIR}")
 endif ()
 if (NOT EXISTS "${DBPP_DATATABLE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "DBPP_DATATABLE_DIR does not contain a Lib-DataTable checkout: ${DBPP_DATATABLE_DIR}")
@@ -135,6 +144,7 @@ set(DBPP_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/sidebar_groups.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/sidebar_tree.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/sql_dialogs.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/sql_editor.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/sql_page.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/table_browser_page.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/table_design_page.cpp"
@@ -202,6 +212,11 @@ huxerui_use_library(dbpp
 huxerui_use_library(dbpp
         TARGET HuxerUI::SQLite
         PATH "${DBPP_SQLITE_LIB_DIR}"
+)
+set(HUXERUI_CODEEDITOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+huxerui_use_library(dbpp
+        TARGET HuxerUI::CodeEditor
+        PATH "${DBPP_CODEEDITOR_DIR}"
 )
 
 # ---- dbpp_core C++23 模块静态库（供 dbpp 与无窗口单元测试复用） -----------

@@ -192,7 +192,7 @@ void SyncAppFromActiveTab(AppModel& model, const WorkspaceModel& ws) {
     model.active_is_view = false;
     return;
   }
-  if (active->kind == WorkspaceTabKind::Settings) {
+  if (active->kind == WorkspaceTabKind::Settings || active->session_id == 0) {
     model.active_object.clear();
     model.active_is_view = false;
     return;

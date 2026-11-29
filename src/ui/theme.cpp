@@ -207,6 +207,64 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
   return Theme(std::move(definition), std::move(button));
 }
 
+[[huxerui::composable]] View CompactIconButton(
+    const ImageResource& icon, std::function<void()> on_click, bool enabled,
+    StringVariant tooltip, ButtonTone tone, float size, float icon_size,
+    std::optional<Color> icon_tint) {
+  const ThemeSpec& spec = UseTheme();
+  const SemanticColors& semantic = UseEnvironment<SemanticColors>();
+  auto interaction = UseState(InteractionState{});
+  const InteractionState state = interaction.Get();
+  const bool hovered = enabled && (state.hovered || state.focus_visible);
+  const bool pressed = enabled && state.pressed;
+
+  VisualFill bg{Color::Transparent()};
+  Color border_color = Color::Transparent();
+  Color resolved_tint = icon_tint.value_or(spec.colors.on_surface);
+
+  if (tone == ButtonTone::Primary) {
+    if (enabled) {
+      bg = semantic.primary_button_fill;
+      resolved_tint = icon_tint.value_or(semantic.on_primary_button);
+    } else {
+      bg = VisualFill{spec.colors.surface_container_low};
+      border_color = semantic.border_subtle;
+      resolved_tint = WithAlpha(spec.colors.on_surface_variant, 0.45F);
+    }
+  } else if (tone == ButtonTone::Subtle) {
+    bg = pressed ? VisualFill{semantic.press_fill}
+                 : (hovered ? VisualFill{semantic.hover_fill} : VisualFill{Color::Transparent()});
+    if (!enabled) {
+      resolved_tint = WithAlpha(spec.colors.on_surface_variant, 0.45F);
+    }
+  } else {
+    bg = pressed ? VisualFill{semantic.press_fill}
+                 : (hovered ? VisualFill{semantic.hover_fill} : VisualFill{spec.colors.surface});
+    border_color = hovered ? semantic.border_strong : semantic.border_subtle;
+    if (!enabled) {
+      bg = VisualFill{spec.colors.surface_container_low};
+      resolved_tint = WithAlpha(spec.colors.on_surface_variant, 0.45F);
+    }
+  }
+
+  View btn =
+      Row{TintedIcon(icon, resolved_tint, icon_size)}
+          .With(Grow(0.0F),
+                Frame{.width = size, .height = size, .min_width = size, .max_width = size,
+                      .min_height = size, .max_height = size},
+                MainAlign{MainAxisAlignment::Center}, CrossAlign{CrossAxisAlignment::Center},
+                CornerRadius{6.0F}, Background{std::move(bg)}, Border{border_color, 1.0F},
+                InteractionSink{interaction}, Enabled{enabled}, Tooltip(std::move(tooltip)));
+  if (tone == ButtonTone::Primary && enabled && (pressed || hovered)) {
+    btn = std::move(btn).With(Opacity{pressed ? 0.80F : 0.90F});
+  }
+  return std::move(btn).OnClick([on_click = std::move(on_click), enabled] {
+    if (enabled && on_click) {
+      on_click();
+    }
+  });
+}
+
 [[huxerui::composable]] View CompactTextField(View field, float height, float horizontal_padding,
                                               float font_size_px) {
   TextFieldStyle style = UseEnvironment<TextFieldStyle>();
@@ -677,30 +735,33 @@ bool UseDelayedLoading(bool loading, int delay_ms) {
 
 namespace {
 
-Views LoadingIndicatorItems(const std::string& resolved_label) {
+Views LoadingIndicatorItems(const std::string& resolved_label, View action = {}) {
   Views items;
   items.Add(ProgressCircle());
   if (!resolved_label.empty()) {
     items.Add(MutedText(resolved_label));
+  }
+  if (static_cast<bool>(action)) {
+    items.Add(std::move(action));
   }
   return items;
 }
 
 } // namespace
 
-[[huxerui::composable]] View LoadingState(StringVariant label, int delay_ms) {
+[[huxerui::composable]] View LoadingState(StringVariant label, int delay_ms, View action) {
   const bool show_spinner = detail::UseDelayedLoading(true, delay_ms);
   const std::string resolved = UseString(std::move(label));
   if (!show_spinner) {
     return Column{}.With(Grow(1.0F));
   }
-  return Column{LoadingIndicatorItems(resolved)}.With(
+  return Column{LoadingIndicatorItems(resolved, std::move(action))}.With(
       Grow(1.0F), MainAlign{MainAxisAlignment::Center}, CrossAlign{CrossAxisAlignment::Center},
       Spacing{10.0F});
 }
 
 [[huxerui::composable]] View LoadingOverlay(View content, bool loading, StringVariant label,
-                                            int delay_ms) {
+                                            int delay_ms, View action) {
   const ThemeSpec& spec = UseTheme();
   const SemanticColors& semantic = UseEnvironment<SemanticColors>();
   const bool show_spinner = detail::UseDelayedLoading(loading, delay_ms);
@@ -708,18 +769,20 @@ Views LoadingIndicatorItems(const std::string& resolved_label) {
   Views layers;
   layers.Add(std::move(content));
   if (show_spinner) {
-    View badge = Column{LoadingIndicatorItems(resolved)}.With(
+    View badge = Column{LoadingIndicatorItems(resolved, std::move(action))}.With(
         Padding{EdgeInsets::Symmetric(20.0F, 14.0F)}, Spacing{10.0F},
         CrossAlign{CrossAxisAlignment::Center}, CornerRadius{10.0F},
         Background{VisualFill{spec.colors.surface_container_highest}},
         Border{semantic.border_subtle, 1.0F});
     View scrim =
-        Column{std::move(badge)}
-            .With(MainAlign{MainAxisAlignment::Center}, CrossAlign{CrossAxisAlignment::Center},
-                  CornerRadius{8.0F},
+        Column{}
+            .With(CornerRadius{8.0F},
                   Background{VisualFill{WithAlpha(spec.colors.background, 0.56F)}})
             .On<ViewEvents::PointerIntercept>([](const PointerEvent&) { return true; });
+    View centered_badge = Column{std::move(badge)}.With(
+        MainAlign{MainAxisAlignment::Center}, CrossAlign{CrossAxisAlignment::Center});
     layers.Add(std::move(scrim));
+    layers.Add(std::move(centered_badge));
   }
   return Stack{std::move(layers)}.With(
       Align{HorizontalAlignment::Stretch, VerticalAlignment::Stretch});

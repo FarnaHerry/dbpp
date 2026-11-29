@@ -925,6 +925,40 @@ void RunAdbcCapabilitiesTests(const fs::path& dir, const std::string& driver_pat
            "Real SQLite missing-table error must trigger IsSchemaStaleError: " +
                dropped_res.error);
   }
+
+  // 22. SplitSqlStatementSpans offset tracking and dialect handling
+  {
+    const std::string script =
+        "\xEF\xBB\xBF-- 中文注释\n"
+        "  /* block comment */ SELECT 1 AS a;\n"
+        "INSERT INTO tx_items(id, code) VALUES (99, 'x');\n"
+        "CREATE TRIGGER tr_test AFTER INSERT ON tx_items BEGIN SELECT 1; END;\n"
+        "-- trailing comment only\n";
+    const auto spans = dbpp::SplitSqlStatementSpans(script, dbpp::Dialect::Sqlite);
+    const auto plain = dbpp::SplitSqlStatements(script, dbpp::Dialect::Sqlite);
+    Expect(spans.size() == 3 && plain.size() == 3,
+           "SplitSqlStatementSpans should return 3 statements and skip trailing comments");
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+      Expect(spans[i].sql == plain[i],
+             "SplitSqlStatementSpans SQL text must match SplitSqlStatements");
+      Expect(spans[i].start_byte < spans[i].end_byte && spans[i].end_byte <= script.size(),
+             "SplitSqlStatementSpans byte offsets must be in bounds");
+    }
+    Expect(script.substr(spans[0].start_byte, 6) == "SELECT",
+           "First statement start_byte must skip UTF-8 BOM, comments, and whitespace");
+    Expect(script.substr(spans[1].start_byte, 6) == "INSERT",
+           "Second statement start_byte must point to INSERT");
+    Expect(script.substr(spans[2].start_byte, 6) == "CREATE",
+           "Third statement start_byte must point to CREATE TRIGGER");
+
+    const std::string pg_script =
+        "CREATE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END; $$ LANGUAGE plpgsql;\n"
+        "SELECT 2;";
+    const auto pg_spans = dbpp::SplitSqlStatementSpans(pg_script, dbpp::Dialect::Postgresql);
+    Expect(pg_spans.size() == 2 &&
+               pg_script.substr(pg_spans[1].start_byte, 8) == "SELECT 2",
+           "PostgreSQL dollar-quoted function must stay intact in SplitSqlStatementSpans");
+  }
 }
 
 } // namespace dbpp_test
