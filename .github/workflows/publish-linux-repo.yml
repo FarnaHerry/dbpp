@@ -1,32 +1,21 @@
-# publish-linux-repo.yml — 可复用的 Linux RPM + APT 静态软件源发布工作流（GitHub Pages）。
+# publish-linux-repo.yml — 独立的 Linux RPM + APT 静态软件源发布工作流（GitHub Pages）。
+# 在 build 工作流于 v* 标签发版完成后自动触发，或在官网/源脚本变更时自动重新发布；
 # 从对应 GitHub Release 下载 .rpm 与 .deb，GPG 签名后生成 repodata/ 与 apt/ 索引并通过 deploy-pages 发布，
 # 不向 git 历史提交任何二进制包文件。
 
 name: publish-linux-repo
 
 on:
-  workflow_call:
-    inputs:
-      tag:
-        description: 'Release tag to publish (defaults to latest release)'
-        required: false
-        type: string
-        default: ''
-      pkg_name:
-        description: 'Package name'
-        required: false
-        type: string
-        default: 'dbpp'
-      display_name:
-        description: 'Human-readable display name'
-        required: false
-        type: string
-        default: 'db++'
-    secrets:
-      GPG_PRIVATE_KEY:
-        required: true
-      GPG_PASSPHRASE:
-        required: false
+  workflow_run:
+    workflows: ['build']
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - 'docs/site/**'
+      - 'scripts/setup-repo.sh'
+      - 'scripts/build-linux-repo.sh'
+      - '.github/workflows/publish-linux-repo.yml'
   workflow_dispatch:
     inputs:
       tag:
@@ -47,6 +36,11 @@ concurrency:
 jobs:
   publish-linux-repo:
     name: publish-linux-repo
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
@@ -64,7 +58,7 @@ jobs:
       - name: Download release RPM & DEB packages
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || inputs.tag }}
         run: |
           set -euo pipefail
           tag="$INPUT_TAG"
@@ -85,8 +79,8 @@ jobs:
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
-          PKG_NAME: ${{ inputs.pkg_name || 'dbpp' }}
-          DISPLAY_NAME: ${{ inputs.display_name || 'db++' }}
+          PKG_NAME: 'dbpp'
+          DISPLAY_NAME: 'db++'
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"

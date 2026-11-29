@@ -176,9 +176,11 @@ if [[ "${#deb_inputs[@]}" -gt 0 ]]; then
 
     declare -A deb_arches=()
     for deb_src in "${deb_inputs[@]}"; do
+      deb_pkg="$(dpkg-deb -f "$deb_src" Package 2>/dev/null)"
+      deb_ver="$(dpkg-deb -f "$deb_src" Version 2>/dev/null)"
       deb_arch="$(dpkg-deb -f "$deb_src" Architecture 2>/dev/null)"
-      [[ -n "$deb_arch" ]] || die "Failed to inspect architecture of $deb_src"
-      cp -f "$deb_src" "${POOL_DIR}/$(basename "$deb_src")"
+      [[ -n "$deb_pkg" && -n "$deb_ver" && -n "$deb_arch" ]] || die "Failed to inspect metadata of $deb_src"
+      cp -f "$deb_src" "${POOL_DIR}/${deb_pkg}_${deb_ver}_${deb_arch}.deb"
       deb_arches["$deb_arch"]=1
     done
 
@@ -190,6 +192,7 @@ if [[ "${#deb_inputs[@]}" -gt 0 ]]; then
       (
         cd "$APT_ROOT"
         dpkg-scanpackages --multiversion --arch "$deb_arch" pool/main > "${rel_bin_dir}/Packages"
+        test -s "${rel_bin_dir}/Packages" || die "Generated APT Packages index is empty for arch ${deb_arch}"
         gzip -9nc "${rel_bin_dir}/Packages" > "${rel_bin_dir}/Packages.gz"
       )
     done
