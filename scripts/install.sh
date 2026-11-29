@@ -220,6 +220,7 @@ Icon=dbpp
 StartupWMClass=dbpp
 Terminal=false
 Categories=Development;Database;
+Keywords=dbpp;database;sql;sqlite;redis;adbc;
 EOF
   fi
   if [[ -f "$icon_src" ]]; then
