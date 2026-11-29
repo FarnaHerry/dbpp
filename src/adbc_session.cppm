@@ -107,6 +107,31 @@ struct AdbcOpenResult {
 [[nodiscard]] std::string BuildAlterColumnTypeSql(Dialect dialect, const DbObject& object,
                                                   std::string_view column_name,
                                                   std::string_view new_type, bool nullable);
+[[nodiscard]] std::string BuildAlterColumnNullableSql(Dialect dialect, const DbObject& object,
+                                                      std::string_view column_name, bool nullable);
+[[nodiscard]] std::string BuildAlterColumnDefaultSql(Dialect dialect, const DbObject& object,
+                                                     std::string_view column_name,
+                                                     std::string_view default_expr);
+[[nodiscard]] std::string BuildModifyColumnMysqlSql(const DbObject& object,
+                                                    std::string_view column_name,
+                                                    std::string_view column_type, bool nullable,
+                                                    std::string_view default_expr);
+
+struct TableDesignSqlPlan {
+  std::vector<std::string> statements;
+  std::vector<std::string> errors;
+  std::optional<std::string> renamed_table;
+
+  [[nodiscard]] bool Valid() const noexcept { return errors.empty(); }
+  [[nodiscard]] bool Empty() const noexcept { return statements.empty() && errors.empty(); }
+  [[nodiscard]] std::string PreviewSql() const;
+};
+
+[[nodiscard]] TableDesignSqlPlan BuildTableDesignSqlPlan(
+    Dialect dialect, const DbObject& object, const std::optional<std::string>& pending_table_name,
+    const std::vector<PendingColumnEdit>& column_edits,
+    const std::vector<std::size_t>& column_drops,
+    const std::vector<PendingAddColumn>& column_adds);
 [[nodiscard]] bool IsSqlReadStatement(std::string_view sql);
 [[nodiscard]] bool IsReadStatement(Dialect dialect, std::string_view text);
 [[nodiscard]] bool IsSqlPureReadQuery(std::string_view sql);

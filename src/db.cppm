@@ -34,11 +34,13 @@ struct DbSession {
   std::vector<TriggerMeta> triggers;
   std::vector<RoutineMeta> routines;
   std::vector<EventMeta> events;
+  std::string selected_database;
 };
 
 struct AppModel {
   std::vector<DbSession> sessions;
   std::uint64_t active_session = 0;
+  std::string active_database;
   std::string active_object;
   bool active_is_view = false;
   std::string status;
@@ -179,8 +181,42 @@ std::uint64_t OpenTableDesignTab(const huxerui::State<AppModel>& app,
                                  const huxerui::State<WorkspaceModel>& workspace,
                                  std::uint64_t session_id, DbObject object,
                                  std::string display_label);
+SchemaCommitResult CommitTableDesignBlocking(AdbcSession& session,
+                                             const std::vector<std::string>& statements);
+void RequestLoadTableDesign(const huxerui::State<AppModel>& app,
+                            const huxerui::State<WorkspaceModel>& workspace,
+                            const huxerui::TaskScope& tasks, std::uint64_t tab_id, NotifyFn notify,
+                            std::optional<DbObject> override_object = std::nullopt);
+void RequestCommitTableDesign(const huxerui::State<AppModel>& app,
+                              const huxerui::State<WorkspaceModel>& workspace,
+                              const huxerui::TaskScope& tasks, std::uint64_t tab_id,
+                              NotifyFn notify);
+void StageDesignTableName(const huxerui::State<WorkspaceModel>& workspace, std::uint64_t tab_id,
+                          const huxerui::TextEditingValue& value);
+void StageDesignColumnCellEdit(const huxerui::State<AppModel>& app,
+                               const huxerui::State<WorkspaceModel>& workspace,
+                               std::uint64_t tab_id, std::string_view row_id,
+                               std::string_view col_id, const std::string& text);
+bool ToggleDesignColumnNullable(const huxerui::State<AppModel>& app,
+                                const huxerui::State<WorkspaceModel>& workspace,
+                                std::uint64_t tab_id, std::string_view row_id);
+bool ToggleDesignColumnDrop(const huxerui::State<WorkspaceModel>& workspace, std::uint64_t tab_id,
+                            std::size_t col_index);
+std::optional<std::uint64_t> AddDesignDraftColumn(const huxerui::State<WorkspaceModel>& workspace,
+                                                  std::uint64_t tab_id);
+bool RemoveDesignDraftColumn(const huxerui::State<WorkspaceModel>& workspace, std::uint64_t tab_id,
+                             std::uint64_t draft_id);
+bool RollbackDesignChanges(const huxerui::State<WorkspaceModel>& workspace, std::uint64_t tab_id);
 [[nodiscard]] std::vector<std::string> ListSessionDatabases(const DbSession& session);
 [[nodiscard]] std::string DefaultSessionDatabase(const DbSession& session);
+[[nodiscard]] std::string ResolveSessionQueryDatabase(const DbSession& session,
+                                                      std::string_view preferred_database = {});
+[[nodiscard]] std::string ResolveNewQueryDatabase(const AppModel& app,
+                                                  const WorkspaceModel& workspace,
+                                                  std::uint64_t session_id);
+void SelectSession(const huxerui::State<AppModel>& app, std::uint64_t session_id);
+void SelectSessionDatabase(const huxerui::State<AppModel>& app, std::uint64_t session_id,
+                           std::string database);
 [[nodiscard]] std::string BuildSwitchDatabaseSql(Dialect dialect,
                                                  std::string_view target_database);
 bool SwitchSqlTabSession(const huxerui::State<AppModel>& app,

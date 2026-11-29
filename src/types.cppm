@@ -305,6 +305,125 @@ struct BatchCommitResult {
   std::string error;
 };
 
+struct PendingAddColumn {
+  std::uint64_t draft_id = 0;
+  std::string name;
+  std::string type;
+  bool nullable = true;
+  std::string default_expr;
+
+  bool operator==(const PendingAddColumn&) const = default;
+};
+
+struct PendingColumnEdit {
+  std::size_t column_index = 0;
+  std::optional<std::string> name;
+  std::optional<std::string> type;
+  std::optional<bool> nullable;
+  std::optional<std::string> default_expr;
+
+  [[nodiscard]] bool IsEmpty() const noexcept {
+    return !name.has_value() && !type.has_value() && !nullable.has_value() &&
+           !default_expr.has_value();
+  }
+
+  bool operator==(const PendingColumnEdit&) const = default;
+};
+
+struct SchemaCommitResult {
+  std::size_t statements_executed = 0;
+  bool rolled_back = false;
+  bool connection_lost = false;
+  std::string error;
+  std::string sqlstate;
+};
+
+struct TableDesignModel {
+  DbObject object;
+  std::vector<TriggerMeta> triggers;
+  std::string ddl;
+
+  int active_section = 1;
+  bool loaded = false;
+  bool loading = false;
+  bool committing = false;
+  std::string error;
+
+  std::optional<std::string> pending_table_name;
+  std::vector<PendingColumnEdit> pending_column_edits;
+  std::vector<std::size_t> pending_column_drops;
+  std::vector<PendingAddColumn> pending_column_adds;
+  std::uint64_t next_draft_id = 1;
+
+  huxerui::TextEditingValue table_name_input;
+  std::optional<huxerui::DataTableCellId> selected_col_cell;
+  std::optional<huxerui::DataTableCellId> selected_trigger_cell;
+  int selected_trigger_idx = -1;
+  std::unordered_map<std::string, float> column_widths;
+  std::uint64_t snapshot_version = 0;
+
+  [[nodiscard]] bool IsColumnPendingDrop(std::size_t col_index) const noexcept {
+    for (const std::size_t idx : pending_column_drops) {
+      if (idx == col_index) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  [[nodiscard]] const PendingColumnEdit* FindColumnEdit(std::size_t col_index) const noexcept {
+    for (const PendingColumnEdit& edit : pending_column_edits) {
+      if (edit.column_index == col_index) {
+        return &edit;
+      }
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] PendingColumnEdit* FindColumnEditMutable(std::size_t col_index) noexcept {
+    for (PendingColumnEdit& edit : pending_column_edits) {
+      if (edit.column_index == col_index) {
+        return &edit;
+      }
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] bool HasPendingTableRename() const noexcept {
+    return pending_table_name.has_value() && *pending_table_name != object.name;
+  }
+
+  [[nodiscard]] bool HasPendingChanges() const noexcept {
+    return HasPendingTableRename() || !pending_column_edits.empty() ||
+           !pending_column_drops.empty() || !pending_column_adds.empty();
+  }
+
+  [[nodiscard]] std::size_t PendingChangeCount() const noexcept {
+    std::size_t count = HasPendingTableRename() ? 1 : 0;
+    for (const PendingColumnEdit& edit : pending_column_edits) {
+      if (IsColumnPendingDrop(edit.column_index)) {
+        continue;
+      }
+      if (edit.name.has_value()) ++count;
+      if (edit.type.has_value()) ++count;
+      if (edit.nullable.has_value()) ++count;
+      if (edit.default_expr.has_value()) ++count;
+    }
+    return count + pending_column_drops.size() + pending_column_adds.size();
+  }
+
+  void ClearPendingChanges() noexcept {
+    pending_table_name.reset();
+    pending_column_edits.clear();
+    pending_column_drops.clear();
+    pending_column_adds.clear();
+    table_name_input = huxerui::TextEditingValue::FromText(object.name);
+    if (selected_col_cell.has_value() && selected_col_cell->row_id.starts_with("draft:")) {
+      selected_col_cell.reset();
+    }
+  }
+};
+
 enum class RowLocatorKind {
   None,
   PrimaryKey,
@@ -445,6 +564,7 @@ struct WorkspaceTab {
 
   DbObject design_object;
   std::string design_display_label;
+  TableDesignModel design;
 
   SqlModel sql;
 };

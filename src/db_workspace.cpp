@@ -103,6 +103,9 @@ std::vector<std::string> ListSessionDatabases(const DbSession& session) {
   for (const DbObject& object : session.objects) {
     add_unique(detail::DbSessionObjectBucket(session, object, multi_catalog));
   }
+  for (const std::string& extra_db : session.databases) {
+    add_unique(extra_db);
+  }
 
   if ((session.dialect == Dialect::Mysql || session.dialect == Dialect::Generic) &&
       !uri_db.empty()) {
@@ -157,6 +160,88 @@ std::string DefaultSessionDatabase(const DbSession& session) {
   return databases.empty() ? std::string{} : databases.front();
 }
 
+std::string ResolveSessionQueryDatabase(const DbSession& session,
+                                        std::string_view preferred_database) {
+  const std::vector<std::string> databases = ListSessionDatabases(session);
+  const auto match_canonical = [&databases](std::string_view candidate) -> std::string {
+    const std::string trimmed = detail::DbTrimAscii(candidate);
+    if (trimmed.empty()) {
+      return {};
+    }
+    for (const std::string& db : databases) {
+      if (detail::DbEqualsIgnoreCaseAscii(db, trimmed)) {
+        return db;
+      }
+    }
+    return {};
+  };
+
+  if (std::string found = match_canonical(preferred_database); !found.empty()) {
+    return found;
+  }
+  if (std::string found = match_canonical(session.selected_database); !found.empty()) {
+    return found;
+  }
+  return DefaultSessionDatabase(session);
+}
+
+std::string ResolveNewQueryDatabase(const AppModel& app, const WorkspaceModel& workspace,
+                                    std::uint64_t session_id) {
+  const DbSession* session = detail::DbFindSession(app, session_id);
+  if (session == nullptr) {
+    return {};
+  }
+  std::string candidate;
+  if (app.active_session == session_id && !app.active_database.empty()) {
+    candidate = app.active_database;
+  } else if (!session->selected_database.empty()) {
+    candidate = session->selected_database;
+  } else if (const WorkspaceTab* active = workspace.ActiveTab();
+             active != nullptr && active->session_id == session_id) {
+    if (active->kind == WorkspaceTabKind::Sql) {
+      candidate = active->sql.target_database;
+    } else if (active->kind == WorkspaceTabKind::Table ||
+               active->kind == WorkspaceTabKind::TableDesign) {
+      if (session->dialect == Dialect::Redis) {
+        candidate = active->object_name;
+      } else if (const DbObject* obj =
+                     detail::DbFindObject(*session, active->object_name, active->object_schema)) {
+        candidate = detail::DbSessionObjectBucket(
+            *session, *obj, detail::DbSessionHasMultipleCatalogs(*session));
+      } else {
+        candidate = active->object_schema;
+      }
+    }
+  }
+  return ResolveSessionQueryDatabase(*session, candidate);
+}
+
+void SelectSession(const State<AppModel>& app, std::uint64_t session_id) {
+  app.Update([session_id](AppModel& model) {
+    model.active_session = session_id;
+    if (const DbSession* session = detail::DbFindSession(model, session_id)) {
+      model.active_database = session->selected_database;
+    } else {
+      model.active_database.clear();
+    }
+  });
+}
+
+void SelectSessionDatabase(const State<AppModel>& app, std::uint64_t session_id,
+                           std::string database) {
+  const std::string trimmed = detail::DbTrimAscii(database);
+  app.Update([session_id, &trimmed](AppModel& model) {
+    model.active_session = session_id;
+    model.active_database = trimmed;
+    for (DbSession& session : model.sessions) {
+      if (session.id == session_id) {
+        session.selected_database = trimmed;
+        break;
+      }
+    }
+  });
+}
+
 std::string BuildSwitchDatabaseSql(Dialect dialect, std::string_view target_database) {
   const std::string trimmed = detail::DbTrimAscii(target_database);
   if (trimmed.empty() || dialect == Dialect::Sqlite || dialect == Dialect::Redis) {
@@ -207,7 +292,7 @@ std::uint64_t OpenSqlTab(const State<AppModel>& app, const State<WorkspaceModel>
   }
   std::string resolved_db = detail::DbTrimAscii(initial_database);
   if (resolved_db.empty()) {
-    resolved_db = DefaultSessionDatabase(*session);
+    resolved_db = ResolveNewQueryDatabase(app.Get(), workspace.Get(), session_id);
   }
   const std::int64_t initial_page_size =
       app.Get().default_page_size > 0 ? app.Get().default_page_size : kPageSize;
@@ -228,15 +313,24 @@ std::uint64_t OpenSqlTab(const State<AppModel>& app, const State<WorkspaceModel>
     tab.sql.editor = TextEditingValue::FromText(
         initial_sql.empty() ? std::string{is_redis ? "PING" : "SELECT 1;"}
                             : std::move(initial_sql));
-    tab.sql.target_database = std::move(resolved_db);
+    tab.sql.target_database = resolved_db;
     tab.sql.page_size = initial_page_size;
     ws.tabs.push_back(std::move(tab));
     ws.active_tab_id = created_id;
   });
-  app.Update([session_id](AppModel& model) {
+  app.Update([session_id, resolved_db](AppModel& model) {
     model.active_session = session_id;
     model.active_object.clear();
     model.active_is_view = false;
+    if (!resolved_db.empty()) {
+      model.active_database = resolved_db;
+      for (DbSession& s : model.sessions) {
+        if (s.id == session_id) {
+          s.selected_database = resolved_db;
+          break;
+        }
+      }
+    }
   });
   return created_id;
 }
@@ -250,7 +344,7 @@ bool SwitchSqlTabSession(const State<AppModel>& app, const State<WorkspaceModel>
   const std::string target_name = session->name;
   const std::string target_uri = session->uri;
   const bool target_is_redis = session->dialect == Dialect::Redis;
-  const std::string target_db = DefaultSessionDatabase(*session);
+  const std::string target_db = ResolveSessionQueryDatabase(*session);
 
   bool switched = false;
   bool sync_app = false;
@@ -286,10 +380,19 @@ bool SwitchSqlTabSession(const State<AppModel>& app, const State<WorkspaceModel>
     sync_app = (ws.active_tab_id == tab_id);
   });
   if (switched && sync_app) {
-    app.Update([session_id](AppModel& model) {
+    app.Update([session_id, target_db](AppModel& model) {
       model.active_session = session_id;
       model.active_object.clear();
       model.active_is_view = false;
+      if (!target_db.empty()) {
+        model.active_database = target_db;
+        for (DbSession& s : model.sessions) {
+          if (s.id == session_id) {
+            s.selected_database = target_db;
+            break;
+          }
+        }
+      }
     });
   }
   return switched;
@@ -297,9 +400,10 @@ bool SwitchSqlTabSession(const State<AppModel>& app, const State<WorkspaceModel>
 
 bool SwitchSqlTabDatabase(const State<AppModel>& app, const State<WorkspaceModel>& workspace,
                           std::uint64_t tab_id, std::string database) {
-  (void)app;
   std::string next_db = detail::DbTrimAscii(database);
   bool switched = false;
+  bool is_active_tab = false;
+  std::uint64_t tab_session_id = 0;
   workspace.Update([&](WorkspaceModel& ws) {
     WorkspaceTab* target = ws.FindTab(tab_id);
     if (target == nullptr || target->kind != WorkspaceTabKind::Sql || target->sql.running) {
@@ -308,7 +412,9 @@ bool SwitchSqlTabDatabase(const State<AppModel>& app, const State<WorkspaceModel
     if (target->sql.target_database == next_db) {
       return;
     }
-    target->sql.target_database = std::move(next_db);
+    tab_session_id = target->session_id;
+    is_active_tab = (ws.active_tab_id == tab_id);
+    target->sql.target_database = next_db;
     target->sql.page = 0;
     target->sql.paginated = false;
     target->sql.has_next_page = false;
@@ -319,6 +425,19 @@ bool SwitchSqlTabDatabase(const State<AppModel>& app, const State<WorkspaceModel
     target->sql.error.clear();
     switched = true;
   });
+  if (switched && tab_session_id != 0 && !next_db.empty()) {
+    app.Update([tab_session_id, is_active_tab, &next_db](AppModel& model) {
+      for (DbSession& s : model.sessions) {
+        if (s.id == tab_session_id) {
+          s.selected_database = next_db;
+          break;
+        }
+      }
+      if (is_active_tab && model.active_session == tab_session_id) {
+        model.active_database = next_db;
+      }
+    });
+  }
   return switched;
 }
 
@@ -355,7 +474,11 @@ std::uint64_t OpenTableDesignTab(const State<AppModel>& app, const State<Workspa
           workspace.Get().FindTableDesignTab(session_id, object.name, object.db_schema)) {
     workspace.Update([&](WorkspaceModel& ws) {
       if (WorkspaceTab* mutable_tab = ws.FindTab(existing->id)) {
-        mutable_tab->design_object = object;
+        if (!mutable_tab->design.HasPendingChanges() && !mutable_tab->design.loaded) {
+          mutable_tab->design_object = object;
+          mutable_tab->design.object = object;
+          mutable_tab->design.table_name_input = TextEditingValue::FromText(object.name);
+        }
         if (!display_label.empty()) {
           mutable_tab->design_display_label = display_label;
         }
@@ -385,7 +508,9 @@ std::uint64_t OpenTableDesignTab(const State<AppModel>& app, const State<Workspa
     tab.object_name = object.name;
     tab.object_schema = object.db_schema;
     tab.is_view = object.is_view;
-    tab.design_object = std::move(object);
+    tab.design_object = object;
+    tab.design.object = std::move(object);
+    tab.design.table_name_input = TextEditingValue::FromText(tab.design.object.name);
     tab.design_display_label = label;
     ws.tabs.push_back(std::move(tab));
     ws.active_tab_id = created_id;

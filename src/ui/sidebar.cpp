@@ -23,12 +23,6 @@ struct ConnectionDragPayload {
   std::string label;
 };
 
-struct SidebarConnectionEntry {
-  std::string key;
-  std::optional<ConnectionProfile> profile;
-  const DbSession* session = nullptr;
-};
-
 } // namespace
 
 [[huxerui::composable]] View Sidebar(
@@ -89,63 +83,11 @@ struct SidebarConnectionEntry {
 
   // Assemble saved profiles and live sessions in one unified order so
   // clicking a connection connects/expands in place without shifting rows.
-  std::vector<SidebarConnectionEntry> candidates;
-  const std::vector<ConnectionProfile>& saved_profiles = profiles.Get();
-  std::vector<bool> claimed_sessions(model.sessions.size(), false);
-  std::unordered_map<std::string, std::size_t> profile_key_counts;
-  candidates.reserve(saved_profiles.size() + model.sessions.size());
-
-  for (const ConnectionProfile& profile : saved_profiles) {
-    const std::string base_key =
-        "p:" + profile.name + "\t" + profile.driver_path + "\t" + profile.uri;
-    const std::size_t occ = profile_key_counts[base_key]++;
-    std::string entry_key = base_key;
-    if (occ > 0) {
-      entry_key += "#" + std::to_string(occ);
-    }
-
-    const DbSession* matched_session = nullptr;
-    if (const auto match_idx = FindMatchingSessionIndex(profile, model.sessions, claimed_sessions)) {
-      claimed_sessions[*match_idx] = true;
-      matched_session = &model.sessions[*match_idx];
-    }
-
-    SidebarConnectionEntry entry;
-    entry.key = std::move(entry_key);
-    entry.profile = profile;
-    entry.session = matched_session;
-    candidates.push_back(std::move(entry));
-  }
-
-  for (std::size_t i = 0; i < model.sessions.size(); ++i) {
-    if (claimed_sessions[i]) {
-      continue;
-    }
-    const DbSession& session = model.sessions[i];
-    SidebarConnectionEntry entry;
-    entry.key = "s:" + std::to_string(session.id);
-    entry.session = &session;
-    candidates.push_back(std::move(entry));
-  }
-
-  std::vector<std::string> natural_keys;
-  natural_keys.reserve(candidates.size());
-  for (const SidebarConnectionEntry& entry : candidates) {
-    natural_keys.push_back(entry.key);
-  }
-  const std::vector<std::string> ordered_keys =
-      OrderConnectionKeys(natural_keys, custom_order.Get());
-
-  std::vector<SidebarConnectionEntry> ordered_entries;
-  ordered_entries.reserve(ordered_keys.size());
-  for (const std::string& key : ordered_keys) {
-    for (const SidebarConnectionEntry& entry : candidates) {
-      if (entry.key == key) {
-        ordered_entries.push_back(entry);
-        break;
-      }
-    }
-  }
+  const SidebarConnectionList conn_list =
+      AssembleSidebarConnections(profiles.Get(), model.sessions, custom_order.Get());
+  const std::vector<SidebarConnectionEntry>& candidates = conn_list.candidates;
+  const std::vector<std::string>& natural_keys = conn_list.natural_keys;
+  const std::vector<SidebarConnectionEntry>& ordered_entries = conn_list.ordered_entries;
 
   const auto reorder_connections = [profiles, profiles_path, config_db, custom_order, notify, loc,
                                     natural_keys, candidates](std::string from_key,
@@ -330,26 +272,35 @@ struct SidebarConnectionEntry {
     const bool is_expanded =
         std::ranges::find(collapsed_session_ids, session_id) == collapsed_session_ids.end();
     const bool session_has_selected_child =
-        active_tab != nullptr && active_tab->kind == WorkspaceTabKind::Table &&
-        active_tab->session_id == session_id;
+        (active_tab != nullptr && active_tab->kind == WorkspaceTabKind::Table &&
+         active_tab->session_id == session_id) ||
+        (is_active && !model.active_database.empty());
     const bool highlight_session =
         is_active && (!is_expanded || !session_has_selected_child);
     const bool active_parent_hint = is_expanded && session_has_selected_child;
 
-    const auto toggle_session = [app, session_id, is_expanded, is_active, collapsed_sessions] {
-      if (is_expanded) {
-        collapsed_sessions.Update([session_id](std::vector<std::uint64_t>& ids) {
+    const auto toggle_session_expand = [session_id, is_expanded, collapsed_sessions] {
+      collapsed_sessions.Update([session_id, is_expanded](std::vector<std::uint64_t>& ids) {
+        if (is_expanded) {
           if (std::ranges::find(ids, session_id) == ids.end()) {
             ids.push_back(session_id);
           }
-        });
+        } else {
+          std::erase(ids, session_id);
+        }
+      });
+    };
+    const auto click_session = [app, session_id, is_expanded, is_active, collapsed_sessions,
+                                toggle_session_expand] {
+      if (!is_active) {
+        SelectSession(app, session_id);
+        if (!is_expanded) {
+          collapsed_sessions.Update(
+              [session_id](std::vector<std::uint64_t>& ids) { std::erase(ids, session_id); });
+        }
         return;
       }
-      collapsed_sessions.Update(
-          [session_id](std::vector<std::uint64_t>& ids) { std::erase(ids, session_id); });
-      if (!is_active) {
-        app.Update([session_id](AppModel& value) { value.active_session = session_id; });
-      }
+      toggle_session_expand();
     };
 
     const auto refresh_session = [app, workspace, tasks, notify, session_id] {
@@ -402,9 +353,10 @@ struct SidebarConnectionEntry {
                     DetectDatabaseBrand(session.driver_path, session.uri, session.dialect), 15.0F),
                 .expanded = is_expanded,
                 .trailing_action = std::move(close),
+                .on_toggle_expand = toggle_session_expand,
                 .badge = make_conn_badge(session.production_mode, session.read_only),
             },
-            toggle_session)
+            click_session)
             .With(Grow(1.0F),
                   DragSource(ConnectionDragPayload{entry_key, session.name},
                              make_drag_preview(session.name),
@@ -671,7 +623,8 @@ struct SidebarConnectionEntry {
                   [menu, loc, picker, adbc = session.session, object, open_object, app, workspace,
                    dialogs, tasks, notify, theme_config, language_mode, system_dark,
                    open_schema_dialog, open_edit_table_dialog, copy_text, refresh_session,
-                   open_drop_dialog, session_id, open_in_sql, select_sql, display_label, kind_res,
+                   open_drop_dialog, session_id, open_in_sql, select_sql, display_label,
+                   object_schema, kind_res,
                    is_redis, session_ro = session.read_only,
                    is_production = session.production_mode, session_name = session.name,
                    is_editable_table, redis_db_index, obj_icon, resolved_icon_color,
@@ -712,9 +665,9 @@ struct SidebarConnectionEntry {
                             .IconTint(resolved_icon_color));
                     entries.emplace_back(MenuItem(
                         app::images::sql_console, loc.Get(app::strings::sidebar_ctx_open_in_sql),
-                        [app, workspace, session_id, open_in_sql, display_label] {
+                        [app, workspace, session_id, open_in_sql, display_label, object_schema] {
                           (void)OpenSqlTab(app, workspace, session_id, open_in_sql,
-                                           "SQL · " + display_label);
+                                           "SQL · " + display_label, object_schema);
                         }));
                     entries.emplace_back(MenuItem(
                         app::images::info, loc.Get(app::strings::sidebar_ctx_view_schema),
@@ -764,11 +717,14 @@ struct SidebarConnectionEntry {
 
     const auto render_object_group =
         [&](const SidebarObjectGroup& group, const std::string& group_id, int group_indent,
-            bool hide_schema_prefix) {
+            bool hide_schema_prefix, std::string db_name = {}) {
           const bool group_open =
               std::ranges::find(collapsed_group_keys, group_id) == collapsed_group_keys.end();
 
-          const auto toggle_group = [collapsed_groups, group_id] {
+          const auto toggle_group = [app, session_id, db_name, collapsed_groups, group_id] {
+            if (!db_name.empty()) {
+              SelectSessionDatabase(app, session_id, db_name);
+            }
             collapsed_groups.Update([&group_id](std::vector<std::string>& keys) {
               const auto it = std::ranges::find(keys, group_id);
               if (it == keys.end()) {
@@ -803,15 +759,17 @@ struct SidebarConnectionEntry {
                       },
                       toggle_group)
                   .On<ViewEvents::ContextMenuRequested>(
-                      [menu, loc, refresh_session, app, workspace, session_id](Point position) {
+                      [menu, loc, refresh_session, app, workspace, session_id,
+                       db_name](Point position) {
                         menu.ShowAt(position, {
                             MenuItem(app::images::refresh,
                                      loc.Get(app::strings::sidebar_ctx_refresh_objects),
                                      refresh_session),
                             MenuItem(app::images::sql_console,
                                      loc.Get(app::strings::nav_new_query),
-                                     [app, workspace, session_id] {
-                                       (void)OpenSqlTab(app, workspace, session_id);
+                                     [app, workspace, session_id, db_name] {
+                                       (void)OpenSqlTab(app, workspace, session_id, {}, {},
+                                                        db_name);
                                      }),
                         });
                       })
@@ -855,7 +813,29 @@ struct SidebarConnectionEntry {
         const auto override_it = db_open_map.find(db_key);
         const bool db_open =
             override_it != db_open_map.end() ? override_it->second : db_bucket.default_open;
-        const auto toggle_db = [db_open_overrides, db_key, db_open] {
+        const bool is_db_selected =
+            is_active && model.active_database.size() == db_bucket.name.size() &&
+            ContainsIgnoreCaseAscii(model.active_database, db_bucket.name);
+        const bool db_has_selected_table =
+            DatabaseBucketHasSelectedTable(session, db_bucket, active_tab);
+        const auto toggle_db = [app, session_id, db_name = db_bucket.name, db_open_overrides,
+                                db_key, db_open] {
+          SelectSessionDatabase(app, session_id, db_name);
+          db_open_overrides.Update([&db_key, db_open](std::unordered_map<std::string, bool>& map) {
+            map[db_key] = !db_open;
+          });
+        };
+        const auto click_db = [app, session_id, db_name = db_bucket.name, is_db_selected,
+                               db_open_overrides, db_key, db_open] {
+          if (!is_db_selected) {
+            SelectSessionDatabase(app, session_id, db_name);
+            if (!db_open) {
+              db_open_overrides.Update([&db_key](std::unordered_map<std::string, bool>& map) {
+                map[db_key] = true;
+              });
+            }
+            return;
+          }
           db_open_overrides.Update([&db_key, db_open](std::unordered_map<std::string, bool>& map) {
             map[db_key] = !db_open;
           });
@@ -870,16 +850,17 @@ struct SidebarConnectionEntry {
                         .label = db_bucket.name,
                         .trailing_text = std::to_string(db_bucket.object_count),
                         .indent_level = 1,
-                        .selected = false,
+                        .selected = is_db_selected && !db_has_selected_table,
                         .emphasize = db_open,
-                        .active_hint = false,
+                        .active_hint = is_db_selected && db_has_selected_table,
                         .muted = !db_open && db_bucket.is_system,
                         .prefix_color = std::optional<Color>(db_icon_color),
                         .status_dot = std::nullopt,
                         .leading_icon = TintedIcon(app::images::database, db_icon_color, 14.0F),
                         .expanded = db_open,
+                        .on_toggle_expand = toggle_db,
                     },
-                    toggle_db)
+                    click_db)
                 .On<ViewEvents::ContextMenuRequested>(
                     [menu, loc, picker, adbc = session.session, db_name = db_bucket.name,
                      read_only = session.read_only, is_production = session.production_mode,
@@ -892,8 +873,8 @@ struct SidebarConnectionEntry {
                           loc.Get(app::strings::sidebar_ctx_refresh_objects), refresh_session));
                       entries.emplace_back(MenuItem(
                           app::images::sql_console, loc.Get(app::strings::nav_new_query),
-                          [app, workspace, session_id] {
-                            (void)OpenSqlTab(app, workspace, session_id);
+                          [app, workspace, session_id, db_name] {
+                            (void)OpenSqlTab(app, workspace, session_id, {}, {}, db_name);
                           }));
                       AppendDatabaseIoMenuEntries(entries, picker, adbc, db_name, db_name,
                                                   read_only, is_production, session_name, dialogs,
@@ -907,7 +888,7 @@ struct SidebarConnectionEntry {
           continue;
         }
         for (const SidebarObjectGroup& group : db_bucket.groups) {
-          render_object_group(group, db_key + ":" + group.key, 2, true);
+          render_object_group(group, db_key + ":" + group.key, 2, true, db_bucket.name);
         }
         AppendDatabaseExtraGroups(tree_rows, session, db_bucket, db_key, 2, node_open_overrides,
                                   app, workspace, saved_queries, profiles_path, config_db, menu,

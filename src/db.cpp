@@ -198,12 +198,44 @@ void SyncAppFromActiveTab(AppModel& model, const WorkspaceModel& ws) {
     return;
   }
   model.active_session = active->session_id;
+  DbSession* target_session = nullptr;
+  for (DbSession& s : model.sessions) {
+    if (s.id == active->session_id) {
+      target_session = &s;
+      break;
+    }
+  }
+  std::string resolved_db;
   if (active->kind == WorkspaceTabKind::Table || active->kind == WorkspaceTabKind::TableDesign) {
     model.active_object = active->object_name;
     model.active_is_view = active->is_view;
+    if (target_session != nullptr) {
+      if (target_session->dialect == Dialect::Redis) {
+        resolved_db = active->object_name;
+      } else if (const DbObject* obj =
+                     FindObject(*target_session, active->object_name, active->object_schema)) {
+        resolved_db = SessionObjectBucketCopy(*target_session, *obj,
+                                              SessionHasMultipleCatalogsCopy(*target_session));
+      } else {
+        resolved_db = active->object_schema;
+      }
+    } else {
+      resolved_db = active->object_schema;
+    }
   } else {
     model.active_object.clear();
     model.active_is_view = false;
+    if (active->kind == WorkspaceTabKind::Sql) {
+      resolved_db = active->sql.target_database;
+    }
+  }
+  if (!resolved_db.empty()) {
+    model.active_database = resolved_db;
+    if (target_session != nullptr) {
+      target_session->selected_database = resolved_db;
+    }
+  } else if (target_session != nullptr) {
+    model.active_database = target_session->selected_database;
   }
 }
 
@@ -544,6 +576,7 @@ void ApplyOpenedSession(const State<AppModel>& app, const State<WorkspaceModel>&
     for (DbSession& existing : model.sessions) {
       if (existing.uri == session->uri && existing.dialect == session->dialect) {
         model.active_session = existing.id;
+        model.active_database = existing.selected_database;
         model.status.clear();
         model.error.clear();
         target_session_id = existing.id;
@@ -577,6 +610,7 @@ void ApplyOpenedSession(const State<AppModel>& app, const State<WorkspaceModel>&
       pick_first_object(*session, first_object, first_schema, first_is_view);
       model.sessions.push_back(*session);
       model.active_session = target_session_id;
+      model.active_database.clear();
       model.active_object.clear();
       model.active_is_view = false;
       model.status.clear();

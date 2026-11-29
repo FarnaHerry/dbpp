@@ -252,9 +252,12 @@ using namespace dbpp::ui;
     std::size_t draft_count = 0;
     const WorkspaceModel& ws_snapshot = workspace.Get();
     for (const std::uint64_t id : ids) {
-      if (const WorkspaceTab* target = ws_snapshot.FindTab(id);
-          target != nullptr && target->kind == WorkspaceTabKind::Table) {
-        draft_count += target->table.PendingChangeCount();
+      if (const WorkspaceTab* target = ws_snapshot.FindTab(id)) {
+        if (target->kind == WorkspaceTabKind::Table) {
+          draft_count += target->table.PendingChangeCount();
+        } else if (target->kind == WorkspaceTabKind::TableDesign) {
+          draft_count += target->design.PendingChangeCount();
+        }
       }
     }
     if (draft_count == 0) {
@@ -317,7 +320,8 @@ using namespace dbpp::ui;
     tab_items.Reserve(ws.tabs.size());
     for (const WorkspaceTab& t : ws.tabs) {
       const std::uint64_t tid = t.id;
-      const bool dirty = t.kind == WorkspaceTabKind::Table && t.table.HasPendingChanges();
+      const bool dirty = (t.kind == WorkspaceTabKind::Table && t.table.HasPendingChanges()) ||
+                         (t.kind == WorkspaceTabKind::TableDesign && t.design.HasPendingChanges());
       const std::string sublabel =
           (t.kind != WorkspaceTabKind::Settings && model.sessions.size() > 1)
               ? t.session_name

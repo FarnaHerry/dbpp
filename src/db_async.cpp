@@ -619,11 +619,13 @@ void CloseSession(const State<AppModel>& app, const State<WorkspaceModel>& works
     });
     if (model.sessions.empty()) {
       model.active_session = 0;
+      model.active_database.clear();
       model.active_object.clear();
       model.active_is_view = false;
       model.status.clear();
     } else if (model.active_session == session_id) {
       model.active_session = model.sessions.front().id;
+      model.active_database = model.sessions.front().selected_database;
       model.active_object.clear();
       model.active_is_view = false;
     }
@@ -658,11 +660,13 @@ void HandleSessionDisconnected(const State<AppModel>& app,
     }
     if (model.sessions.empty()) {
       model.active_session = 0;
+      model.active_database.clear();
       model.active_object.clear();
       model.active_is_view = false;
       model.status.clear();
     } else if (model.active_session == session_id) {
       model.active_session = model.sessions.front().id;
+      model.active_database = model.sessions.front().selected_database;
       model.active_object.clear();
       model.active_is_view = false;
     }
@@ -705,6 +709,7 @@ void CloseAllSessions(const State<AppModel>& app, const TaskScope& tasks) {
     }
     model.sessions.clear();
     model.active_session = 0;
+    model.active_database.clear();
     model.active_object.clear();
     model.active_is_view = false;
     model.status.clear();

@@ -129,6 +129,7 @@ set(DBPP_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/connection_dialogs.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/schema_dialogs.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/schema_tables.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/design_columns_table.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/settings_page.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/sidebar.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/sidebar_groups.cpp"
@@ -232,6 +233,7 @@ add_library(dbpp_core STATIC
         src/adbc_sql_format.cpp
         src/adbc_time.cpp
         src/adbc_session_sql.cpp
+        src/adbc_design_sql.cpp
         src/adbc_session_presets.cpp
         src/driver_installer.cpp
         src/driver_installer_registry.cpp
@@ -240,6 +242,7 @@ add_library(dbpp_core STATIC
         src/db_edit.cpp
         src/db_async.cpp
         src/db_workspace.cpp
+        src/db_design.cpp
         src/db_profiles_limit.cpp
         src/mcp_server.cpp
         src/mcp_server_rpc.cpp

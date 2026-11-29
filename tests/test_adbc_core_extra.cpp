@@ -312,6 +312,186 @@ void TestEditTableDdlGenerationAndExecution(const fs::path& dir, const std::stri
          "Edited table schema mismatch after DDL sequence");
 }
 
+void TestTableDesignSqlPlanAndCommit(const fs::path& dir, const std::string& driver_path) {
+  dbpp::DbObject pg_obj;
+  pg_obj.name = "orders";
+  pg_obj.db_schema = "public";
+  pg_obj.columns = {
+      dbpp::ColumnMeta{.name = "id", .type = "BIGINT", .nullable = false, .primary_key = true},
+      dbpp::ColumnMeta{.name = "old_note", .type = "VARCHAR(32)", .nullable = true},
+      dbpp::ColumnMeta{.name = "legacy", .type = "TEXT", .nullable = true},
+  };
+
+  // 1. PostgreSQL: rename + alter type/nullable/default + drop + add + rename table
+  {
+    const dbpp::TableDesignSqlPlan plan = dbpp::BuildTableDesignSqlPlan(
+        dbpp::Dialect::Postgresql, pg_obj, std::string{"orders_v2"},
+        {dbpp::PendingColumnEdit{
+            .column_index = 1,
+            .name = std::string{"note"},
+            .type = std::string{"TEXT"},
+            .nullable = false,
+            .default_expr = std::string{"''"},
+        }},
+        {2},
+        {dbpp::PendingAddColumn{
+            .draft_id = 1,
+            .name = "created_at",
+            .type = "TIMESTAMPTZ",
+            .nullable = false,
+            .default_expr = "NOW()",
+        }});
+    Expect(plan.Valid() && plan.renamed_table == std::optional<std::string>{"orders_v2"},
+           "PostgreSQL plan should be valid with renamed table");
+    Expect(plan.statements.size() == 7,
+           "Expected 7 PostgreSQL DDL statements, got " + std::to_string(plan.statements.size()));
+    Expect(plan.statements[0] ==
+               R"(ALTER TABLE "public"."orders" RENAME COLUMN "old_note" TO "note")",
+           "PG step 0 mismatch: " + plan.statements[0]);
+    Expect(plan.statements[1] ==
+               R"(ALTER TABLE "public"."orders" ALTER COLUMN "note" TYPE TEXT)",
+           "PG step 1 mismatch: " + plan.statements[1]);
+    Expect(plan.statements[2] ==
+               R"(ALTER TABLE "public"."orders" ALTER COLUMN "note" SET NOT NULL)",
+           "PG step 2 mismatch: " + plan.statements[2]);
+    Expect(plan.statements[3] ==
+               R"(ALTER TABLE "public"."orders" ALTER COLUMN "note" SET DEFAULT '')",
+           "PG step 3 mismatch: " + plan.statements[3]);
+    Expect(plan.statements[4] == R"(ALTER TABLE "public"."orders" DROP COLUMN "legacy")",
+           "PG step 4 mismatch: " + plan.statements[4]);
+    Expect(plan.statements[5] ==
+               R"(ALTER TABLE "public"."orders" ADD COLUMN "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+           "PG step 5 mismatch: " + plan.statements[5]);
+    Expect(plan.statements[6] == R"(ALTER TABLE "public"."orders" RENAME TO "orders_v2")",
+           "PG step 6 mismatch: " + plan.statements[6]);
+    Expect(plan.PreviewSql().ends_with(";"), "PreviewSql must end with semicolon");
+  }
+
+  // 2. MySQL: combines type + nullable + default into one MODIFY COLUMN using the renamed name
+  {
+    dbpp::DbObject my_obj;
+    my_obj.name = "orders";
+    my_obj.columns = pg_obj.columns;
+    const dbpp::TableDesignSqlPlan plan = dbpp::BuildTableDesignSqlPlan(
+        dbpp::Dialect::Mysql, my_obj, std::nullopt,
+        {dbpp::PendingColumnEdit{
+            .column_index = 1,
+            .name = std::string{"note"},
+            .type = std::string{"VARCHAR(128)"},
+            .nullable = false,
+            .default_expr = std::string{"'na'"},
+        }},
+        {}, {});
+    Expect(plan.Valid() && plan.statements.size() == 2, "Expected 2 MySQL DDL statements");
+    Expect(plan.statements[0] == "ALTER TABLE `orders` RENAME COLUMN `old_note` TO `note`",
+           "MySQL rename mismatch");
+    Expect(plan.statements[1] ==
+               "ALTER TABLE `orders` MODIFY COLUMN `note` VARCHAR(128) NOT NULL DEFAULT 'na'",
+           "MySQL modify mismatch: " + plan.statements[1]);
+  }
+
+  // 3. Dropping all existing columns while adding a replacement puts ADD before DROP
+  {
+    dbpp::DbObject one_col;
+    one_col.name = "t";
+    one_col.columns = {dbpp::ColumnMeta{.name = "a", .type = "TEXT"}};
+    const dbpp::TableDesignSqlPlan plan = dbpp::BuildTableDesignSqlPlan(
+        dbpp::Dialect::Sqlite, one_col, std::nullopt, {}, {0},
+        {dbpp::PendingAddColumn{.draft_id = 1, .name = "b", .type = "INTEGER"}});
+    Expect(plan.Valid() && plan.statements.size() == 2,
+           "Replacement column plan should be valid");
+    Expect(plan.statements[0].find("ADD COLUMN") != std::string::npos &&
+               plan.statements[1].find("DROP COLUMN") != std::string::npos,
+           "ADD COLUMN must precede DROP COLUMN when dropping all existing columns");
+  }
+
+  // 4. Validation errors: blank draft row, missing type, duplicate name (case-insensitive), drop all
+  {
+    const auto blank_err = dbpp::BuildTableDesignSqlPlan(
+        dbpp::Dialect::Sqlite, pg_obj, std::nullopt, {}, {},
+        {dbpp::PendingAddColumn{.draft_id = 1, .name = "", .type = ""}});
+    Expect(!blank_err.Valid(), "Blank draft row must produce validation error");
+
+    const auto missing_type = dbpp::BuildTableDesignSqlPlan(
+        dbpp::Dialect::Sqlite, pg_obj, std::nullopt, {}, {},
+        {dbpp::PendingAddColumn{.draft_id = 1, .name = "extra", .type = ""}});
+    Expect(!missing_type.Valid(), "Draft row missing type must produce validation error");
+
+    const auto dup_name = dbpp::BuildTableDesignSqlPlan(
+        dbpp::Dialect::Sqlite, pg_obj, std::nullopt, {}, {},
+        {dbpp::PendingAddColumn{.draft_id = 1, .name = "ID", .type = "INTEGER"}});
+    Expect(!dup_name.Valid(), "Case-insensitive duplicate column name must fail validation");
+
+    const auto drop_all = dbpp::BuildTableDesignSqlPlan(
+        dbpp::Dialect::Sqlite, pg_obj, std::nullopt, {}, {0, 1, 2}, {});
+    Expect(!drop_all.Valid(), "Dropping all columns without replacement must fail validation");
+  }
+
+  // 5. Real SQLite transactional commit & atomic rollback
+  const fs::path db_path = dir / "design_plan_commit.sqlite";
+  auto opened = dbpp::OpenAdbcBlocking(dbpp::ConnectionRequest{
+      .driver_path = driver_path,
+      .uri = db_path.string(),
+  });
+  Expect(opened.error.empty() && opened.session != nullptr, "Open SQLite design test failed");
+  if (!opened.session) {
+    return;
+  }
+
+  Expect(dbpp::ExecuteBlocking(*opened.session,
+                               "CREATE TABLE items (id INTEGER PRIMARY KEY, title TEXT, old_col TEXT);",
+                               false, 0)
+             .error.empty(),
+         "CREATE TABLE items failed");
+
+  dbpp::DbObject items_obj;
+  items_obj.name = "items";
+  items_obj.columns = {
+      dbpp::ColumnMeta{.name = "id", .type = "INTEGER", .nullable = false, .primary_key = true},
+      dbpp::ColumnMeta{.name = "title", .type = "TEXT", .nullable = true},
+      dbpp::ColumnMeta{.name = "old_col", .type = "TEXT", .nullable = true},
+  };
+
+  const dbpp::TableDesignSqlPlan batch = dbpp::BuildTableDesignSqlPlan(
+      dbpp::Dialect::Sqlite, items_obj, std::string{"catalog_items"},
+      {dbpp::PendingColumnEdit{.column_index = 1, .name = std::string{"name"}}}, {2},
+      {dbpp::PendingAddColumn{
+          .draft_id = 1,
+          .name = "price",
+          .type = "INTEGER",
+          .nullable = false,
+          .default_expr = "0",
+      }});
+  Expect(batch.Valid(), "SQLite batch plan should be valid");
+
+  const dbpp::SchemaCommitResult commit_res =
+      dbpp::CommitTableDesignBlocking(*opened.session, batch.statements);
+  Expect(commit_res.error.empty() && !commit_res.rolled_back &&
+             commit_res.statements_executed == batch.statements.size(),
+         "CommitTableDesignBlocking failed: " + commit_res.error);
+
+  const dbpp::AdbcSchemaResult after_commit =
+      dbpp::LoadSchemaBlocking(*opened.session, dbpp::DbObject{.name = "catalog_items"});
+  Expect(after_commit.error.empty() && after_commit.columns.size() == 3 &&
+             after_commit.columns[1].name == "name" && after_commit.columns[2].name == "price",
+         "Committed table schema mismatch");
+
+  // Mid-batch failure must roll back earlier statements in the same transaction
+  const dbpp::SchemaCommitResult fail_res = dbpp::CommitTableDesignBlocking(
+      *opened.session,
+      {
+          R"(ALTER TABLE "catalog_items" ADD COLUMN "should_rollback" TEXT)",
+          R"(ALTER TABLE "catalog_items" DROP COLUMN "nonexistent_col")",
+      });
+  Expect(!fail_res.error.empty() && fail_res.rolled_back && fail_res.statements_executed == 0,
+         "Mid-batch DDL failure must roll back transaction");
+
+  const dbpp::AdbcSchemaResult after_rb =
+      dbpp::LoadSchemaBlocking(*opened.session, dbpp::DbObject{.name = "catalog_items"});
+  Expect(after_rb.error.empty() && after_rb.columns.size() == 3,
+         "Rolled-back ADD COLUMN must not persist in SQLite");
+}
+
 void TestMcpSettingsPersistence(const fs::path& dir) {
   const fs::path cfg_db = dir / "mcp_settings.sqlite3";
   dbpp::TraySettings saved;
@@ -432,6 +612,97 @@ void TestSqlDatabaseContextHelpers() {
   Expect(dbpp::ListSessionDatabases(redis_session) == std::vector<std::string>{"db0", "db1"} &&
              dbpp::DefaultSessionDatabase(redis_session) == "db0",
          "Redis session database list/default mismatch");
+
+  // Empty databases in session.databases should be included in ListSessionDatabases
+  mysql_session.databases.emplace_back("empty_db");
+  const auto mysql_with_empty = dbpp::ListSessionDatabases(mysql_session);
+  Expect(std::ranges::find(mysql_with_empty, "empty_db") != mysql_with_empty.end(),
+         "ListSessionDatabases should include empty databases from session.databases");
+
+  // ResolveSessionQueryDatabase: preferred -> session.selected_database -> DefaultSessionDatabase
+  mysql_session.selected_database = "ANALYTICS";
+  Expect(dbpp::ResolveSessionQueryDatabase(mysql_session) == "analytics",
+         "ResolveSessionQueryDatabase should return canonical selected_database");
+  Expect(dbpp::ResolveSessionQueryDatabase(mysql_session, "EMPTY_DB") == "empty_db",
+         "ResolveSessionQueryDatabase should prefer explicit canonical database");
+  mysql_session.selected_database = "dropped_db";
+  Expect(dbpp::ResolveSessionQueryDatabase(mysql_session) == "orders",
+         "ResolveSessionQueryDatabase should fall back to main database when selected is missing");
+  mysql_session.selected_database.clear();
+
+  pg_session.selected_database = "app";
+  Expect(dbpp::ResolveSessionQueryDatabase(pg_session) == "app",
+         "PostgreSQL ResolveSessionQueryDatabase should honor selected_database");
+
+  redis_session.selected_database = "db1";
+  Expect(dbpp::ResolveSessionQueryDatabase(redis_session) == "db1",
+         "Redis ResolveSessionQueryDatabase should honor selected_database");
+
+  // ResolveNewQueryDatabase: app.active_database -> session.selected_database -> active tab -> main
+  mysql_session.id = 1;
+  pg_session.id = 2;
+  redis_session.id = 3;
+  pg_session.selected_database = "app";
+
+  dbpp::AppModel app_model;
+  app_model.sessions = {mysql_session, pg_session, redis_session};
+  app_model.active_session = 1;
+  app_model.active_database = "analytics";
+
+  dbpp::WorkspaceModel ws_model;
+  Expect(dbpp::ResolveNewQueryDatabase(app_model, ws_model, 1) == "analytics",
+         "ResolveNewQueryDatabase should use app.active_database for active session");
+  Expect(dbpp::ResolveNewQueryDatabase(app_model, ws_model, 2) == "app",
+         "ResolveNewQueryDatabase should use session.selected_database for another session");
+
+  app_model.active_database.clear();
+  Expect(dbpp::ResolveNewQueryDatabase(app_model, ws_model, 1) == "orders",
+         "ResolveNewQueryDatabase should fall back to main database when nothing is selected");
+
+  // Active SQL / Table / TableDesign tab fallback when active_database is empty
+  dbpp::WorkspaceTab sql_tab;
+  sql_tab.id = 10;
+  sql_tab.kind = dbpp::WorkspaceTabKind::Sql;
+  sql_tab.session_id = 1;
+  sql_tab.sql.target_database = "empty_db";
+  ws_model.tabs = {sql_tab};
+  ws_model.active_tab_id = 10;
+  Expect(dbpp::ResolveNewQueryDatabase(app_model, ws_model, 1) == "empty_db",
+         "ResolveNewQueryDatabase should use active SQL tab target_database");
+
+  dbpp::WorkspaceTab tbl_tab;
+  tbl_tab.id = 11;
+  tbl_tab.kind = dbpp::WorkspaceTabKind::Table;
+  tbl_tab.session_id = 1;
+  tbl_tab.object_name = "metrics";
+  tbl_tab.object_schema = "analytics";
+  ws_model.tabs = {tbl_tab};
+  ws_model.active_tab_id = 11;
+  Expect(dbpp::ResolveNewQueryDatabase(app_model, ws_model, 1) == "analytics",
+         "ResolveNewQueryDatabase should use active Table tab database");
+
+  dbpp::WorkspaceTab design_tab;
+  design_tab.id = 12;
+  design_tab.kind = dbpp::WorkspaceTabKind::TableDesign;
+  design_tab.session_id = 1;
+  design_tab.object_name = "metrics";
+  design_tab.object_schema = "analytics";
+  ws_model.tabs = {design_tab};
+  ws_model.active_tab_id = 12;
+  Expect(dbpp::ResolveNewQueryDatabase(app_model, ws_model, 1) == "analytics",
+         "ResolveNewQueryDatabase should use active TableDesign tab database");
+
+  app_model.active_session = 3;
+  app_model.sessions[2].selected_database.clear();
+  dbpp::WorkspaceTab redis_tab;
+  redis_tab.id = 13;
+  redis_tab.kind = dbpp::WorkspaceTabKind::Table;
+  redis_tab.session_id = 3;
+  redis_tab.object_name = "db1";
+  ws_model.tabs = {redis_tab};
+  ws_model.active_tab_id = 13;
+  Expect(dbpp::ResolveNewQueryDatabase(app_model, ws_model, 3) == "db1",
+         "ResolveNewQueryDatabase should use active Redis tab object_name");
 }
 
 void TestImplicitSqlLimitAndExecution(const fs::path& dir, const std::string& driver_path) {
@@ -595,6 +866,7 @@ void RunAdbcCoreExtraTests(const fs::path& dir, const std::string& driver_path) 
   TestConnectionLostAndSessionLifecycle(dir, driver_path);
   TestSqlFilterNormalizationAndFiltering(dir, driver_path);
   TestEditTableDdlGenerationAndExecution(dir, driver_path);
+  TestTableDesignSqlPlanAndCommit(dir, driver_path);
   TestMcpSettingsPersistence(dir);
   TestSqlDatabaseContextHelpers();
   TestImplicitSqlLimitAndExecution(dir, driver_path);

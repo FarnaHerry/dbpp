@@ -25,6 +25,7 @@ import dbpp.instance;
 #include "ui/root.h"
 #include "ui/tray.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -208,6 +209,22 @@ huxerui::View CompactPagerControls(std::int64_t current_page,
 huxerui::View BottomStatusBar(huxerui::Views items);
 
 // Sidebar grouping helpers (src/ui/sidebar_groups.cpp)
+struct SidebarConnectionEntry {
+  std::string key;
+  std::optional<ConnectionProfile> profile;
+  const DbSession* session = nullptr;
+};
+struct SidebarConnectionList {
+  std::vector<SidebarConnectionEntry> candidates;
+  std::vector<std::string> natural_keys;
+  std::vector<SidebarConnectionEntry> ordered_entries;
+};
+SidebarConnectionList AssembleSidebarConnections(
+    const std::vector<ConnectionProfile>& saved_profiles, const std::vector<DbSession>& sessions,
+    const std::vector<std::string>& custom_order);
+bool DatabaseBucketHasSelectedTable(const DbSession& session,
+                                    const SidebarDatabaseGroup& db_bucket,
+                                    const WorkspaceTab* active_tab);
 std::vector<SidebarObjectGroup> GroupObjectItems(
     Dialect dialect, const std::vector<const DbObject*>& items);
 std::vector<SidebarObjectGroup> GroupSessionObjects(const DbSession& session);
@@ -382,6 +399,23 @@ huxerui::View SchemaSectionPill(std::string label, bool selected, std::function<
                                 const huxerui::ThemeSpec& spec,
                                 const dbpp::ui::SemanticColors& semantic);
 huxerui::DataTableRowSource MakeSequentialRows(std::size_t count);
+huxerui::DataTableRowSource MakeDesignColumnRows(std::size_t existing_count,
+                                                 const std::vector<PendingAddColumn>& adds);
+void FlushLiveDesignEdits(
+    const huxerui::State<AppModel>& app, const huxerui::State<WorkspaceModel>& workspace,
+    std::uint64_t tab_id,
+    const std::shared_ptr<std::unordered_map<std::string, std::string>>& live);
+struct EditableDesignColumnsCallbacks {
+  std::function<void(huxerui::Point, std::string)> on_context_menu;
+  std::function<void(std::string)> on_toggle_nullable;
+  std::function<void(std::string)> on_readonly_hint;
+};
+std::vector<huxerui::DataTableColumn> BuildEditableDesignColumnsTable(
+    Dialect dialect, const TableDesignModel& design, bool editable, const huxerui::ThemeSpec& spec,
+    const dbpp::ui::SemanticColors& semantic, const LocalizedCatalog& loc,
+    std::shared_ptr<std::unordered_map<std::string, std::string>> live_drafts,
+    std::shared_ptr<std::atomic<bool>> inline_editor_focused,
+    EditableDesignColumnsCallbacks callbacks);
 std::vector<huxerui::DataTableColumn> BuildSchemaColumnsTable(
     const std::vector<ColumnMeta>& cols,
     const std::unordered_map<std::string, float>& column_widths,

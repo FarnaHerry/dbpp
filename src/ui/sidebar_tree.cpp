@@ -129,7 +129,8 @@ void AppendTableSubtreeRows(
                     })
                 .On<ViewEvents::ContextMenuRequested>(
                     [menu, loc, copy_text, app, workspace, session_id, col_name, where_snippet,
-                     select_col_sql](Point pos) {
+                     select_col_sql,
+                     db_name = ObjectDatabaseName(session.dialect, object)](Point pos) {
                       menu.ShowAt(pos, {
                           MenuItem(app::images::copy, loc.Get(app::strings::sidebar_ctx_copy_name),
                                    [copy_text, col_name] {
@@ -142,9 +143,10 @@ void AppendTableSubtreeRows(
                                    }),
                           MenuItem(app::images::sql_console,
                                    loc.Get(app::strings::sidebar_ctx_open_in_sql),
-                                   [app, workspace, session_id, select_col_sql, col_name] {
+                                   [app, workspace, session_id, select_col_sql, col_name,
+                                    db_name] {
                                      (void)OpenSqlTab(app, workspace, session_id, select_col_sql,
-                                                      "SQL · " + col_name);
+                                                      "SQL · " + col_name, db_name);
                                    }),
                       });
                     })
@@ -291,7 +293,9 @@ void AppendTableSubtreeRows(
                     })
                 .On<ViewEvents::ContextMenuRequested>(
                     [menu, loc, copy_text, app, workspace, session_id, title,
-                     fk_table = fk.fk_table](Point pos) {
+                     fk_table = fk.fk_table,
+                     fk_db = fk.fk_db_schema.empty() ? ObjectDatabaseName(session.dialect, object)
+                                                     : fk.fk_db_schema](Point pos) {
                       menu.ShowAt(pos, {
                           MenuItem(app::images::copy, loc.Get(app::strings::sidebar_ctx_copy_name),
                                    [copy_text, title] {
@@ -299,10 +303,10 @@ void AppendTableSubtreeRows(
                                    }),
                           MenuItem(app::images::sql_console,
                                    loc.Get(app::strings::sidebar_ctx_open_in_sql),
-                                   [app, workspace, session_id, fk_table] {
+                                   [app, workspace, session_id, fk_table, fk_db] {
                                      (void)OpenSqlTab(app, workspace, session_id,
                                                       "SELECT * FROM " + fk_table + " LIMIT 100;",
-                                                      "SQL · " + fk_table);
+                                                      "SQL · " + fk_table, fk_db);
                                    }),
                       });
                     })
@@ -371,13 +375,16 @@ void AppendTableSubtreeRows(
                         .leading_icon = TintedIcon(app::images::trigger, semantic.warning, 13.0F),
                     })
                 .On<ViewEvents::ContextMenuRequested>(
-                    [menu, loc, copy_text, app, workspace, session_id, trg_name, def](Point pos) {
+                    [menu, loc, copy_text, app, workspace, session_id, trg_name, def,
+                     trg_db = trg.db_schema.empty() ? ObjectDatabaseName(session.dialect, object)
+                                                    : trg.db_schema](Point pos) {
                       std::vector<MenuEntry> entries;
                       if (!def.empty()) {
                         entries.emplace_back(MenuItem(
                             app::images::sql_console, loc.Get(app::strings::sidebar_ctx_open_in_sql),
-                            [app, workspace, session_id, def, trg_name] {
-                              (void)OpenSqlTab(app, workspace, session_id, def, "SQL · " + trg_name);
+                            [app, workspace, session_id, def, trg_name, trg_db] {
+                              (void)OpenSqlTab(app, workspace, session_id, def, "SQL · " + trg_name,
+                                               trg_db);
                             }));
                         entries.emplace_back(MenuItem(
                             app::images::copy, loc.Get(app::strings::sidebar_ctx_copy_def),

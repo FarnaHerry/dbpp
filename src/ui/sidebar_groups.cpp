@@ -340,4 +340,84 @@ bool SessionHasMultipleSchemas(const DbSession& session) {
   return false;
 }
 
+SidebarConnectionList AssembleSidebarConnections(
+    const std::vector<ConnectionProfile>& saved_profiles, const std::vector<DbSession>& sessions,
+    const std::vector<std::string>& custom_order) {
+  SidebarConnectionList result;
+  std::vector<bool> claimed_sessions(sessions.size(), false);
+  std::unordered_map<std::string, std::size_t> profile_key_counts;
+  result.candidates.reserve(saved_profiles.size() + sessions.size());
+
+  for (const ConnectionProfile& profile : saved_profiles) {
+    const std::string base_key =
+        "p:" + profile.name + "\t" + profile.driver_path + "\t" + profile.uri;
+    const std::size_t occ = profile_key_counts[base_key]++;
+    std::string entry_key = base_key;
+    if (occ > 0) {
+      entry_key += "#" + std::to_string(occ);
+    }
+
+    const DbSession* matched_session = nullptr;
+    if (const auto match_idx = FindMatchingSessionIndex(profile, sessions, claimed_sessions)) {
+      claimed_sessions[*match_idx] = true;
+      matched_session = &sessions[*match_idx];
+    }
+
+    result.candidates.push_back(SidebarConnectionEntry{
+        .key = std::move(entry_key),
+        .profile = profile,
+        .session = matched_session,
+    });
+  }
+
+  for (std::size_t i = 0; i < sessions.size(); ++i) {
+    if (claimed_sessions[i]) {
+      continue;
+    }
+    const DbSession& session = sessions[i];
+    result.candidates.push_back(SidebarConnectionEntry{
+        .key = "s:" + std::to_string(session.id),
+        .profile = std::nullopt,
+        .session = &session,
+    });
+  }
+
+  result.natural_keys.reserve(result.candidates.size());
+  for (const SidebarConnectionEntry& entry : result.candidates) {
+    result.natural_keys.push_back(entry.key);
+  }
+  const std::vector<std::string> ordered_keys =
+      OrderConnectionKeys(result.natural_keys, custom_order);
+  result.ordered_entries.reserve(ordered_keys.size());
+  for (const std::string& key : ordered_keys) {
+    for (const SidebarConnectionEntry& entry : result.candidates) {
+      if (entry.key == key) {
+        result.ordered_entries.push_back(entry);
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+bool DatabaseBucketHasSelectedTable(const DbSession& session,
+                                    const SidebarDatabaseGroup& db_bucket,
+                                    const WorkspaceTab* active_tab) {
+  if (active_tab == nullptr || active_tab->kind != WorkspaceTabKind::Table ||
+      active_tab->session_id != session.id) {
+    return false;
+  }
+  for (const SidebarObjectGroup& group : db_bucket.groups) {
+    for (const DbObject* item : group.items) {
+      const std::string item_schema =
+          item->db_schema.empty() ? ObjectDatabaseName(session.dialect, *item) : item->db_schema;
+      if (item->name == active_tab->object_name && item_schema == active_tab->object_schema &&
+          item->is_view == active_tab->is_view) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 } // namespace dbpp
