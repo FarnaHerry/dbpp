@@ -31,7 +31,7 @@ import dbpp.adbc;
 import dbpp.db;
 
 #ifndef DBPP_VERSION
-#define DBPP_VERSION "0.4.11"
+#define DBPP_VERSION "0.4.12"
 #endif
 
 namespace dbpp {

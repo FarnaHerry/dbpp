@@ -17,7 +17,7 @@ import dbpp.config_db;
 import dbpp.instance;
 
 #ifndef DBPP_VERSION
-#define DBPP_VERSION "0.4.11"
+#define DBPP_VERSION "0.4.12"
 #endif
 
 #include "ui/theme_palette.h"
