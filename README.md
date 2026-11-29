@@ -42,8 +42,8 @@ irm https://github.com/FarnaHerry/dbpp/releases/latest/download/install.ps1 | ie
 ```
 
 常用环境变量 / 参数：
-- 指定版本：`DBPP_VERSION=0.4.10`（或传 `--version 0.4.10` / `-Version 0.4.10`）
-- 镜像/代理前缀：`DBPP_DOWNLOAD_BASE=https://mirror.example.com/dbpp/v0.4.10`
+- 指定版本：`DBPP_VERSION=0.4.11`（或传 `--version 0.4.11` / `-Version 0.4.11`）
+- 镜像/代理前缀：`DBPP_DOWNLOAD_BASE=https://mirror.example.com/dbpp/v0.4.11`
 - Windows 拉起图形安装器：`DBPP_USE_INSTALLER=1`（或 `-UseInstaller`）
 - 卸载（保留用户数据 `dbpp.sqlite3` 与已安装的 ADBC 驱动）：
   - Linux / macOS：`curl -fsSL https://github.com/FarnaHerry/dbpp/releases/latest/download/install.sh | bash -s -- --uninstall`

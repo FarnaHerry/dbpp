@@ -3,7 +3,7 @@ module;
 #include <huxerui/datatable.h>
 
 #ifndef DBPP_VERSION
-#define DBPP_VERSION "0.4.10"
+#define DBPP_VERSION "0.4.11"
 #endif
 
 module dbpp.cli;
