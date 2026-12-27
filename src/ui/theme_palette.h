@@ -82,6 +82,7 @@ struct ResolvedTheme {
                                                      huxerui::Color focus_border);
 [[nodiscard]] huxerui::ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved);
 [[nodiscard]] huxerui::ThemeDefinition OverrideButtonStyle(huxerui::ButtonStyle style);
+[[nodiscard]] huxerui::ThemeDefinition OverrideIconButtonStyle(huxerui::IconButtonStyle style);
 [[nodiscard]] huxerui::ThemeDefinition OverrideTextFieldStyle(huxerui::TextFieldStyle style);
 
 } // namespace dbpp::ui

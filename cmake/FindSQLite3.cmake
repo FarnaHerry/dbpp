@@ -1,5 +1,5 @@
 # FindSQLite3.cmake — 当启用 DBPP_USE_VENDORED_SQLITE3（默认 ON）时，直接从
-# HuxerUI Lib-SQLite（third_party/sqlite）编译静态 SQLite3 目标并提供 SQLite::SQLite3
+# FetchDependencies.cmake 准备的 Lib-SQLite/third_party/sqlite 编译静态 SQLite3 目标并提供 SQLite::SQLite3
 # / SQLite3::SQLite3 别名，与 HuxerUI::SQLite 共用同一份 SQLite3 源码，避免各平台
 # 打包依赖宿主 libsqlite3 动态库或 vcpkg；关闭时回落到 CMake 自带模块。
 

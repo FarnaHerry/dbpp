@@ -100,7 +100,9 @@ const sqlite::Migrations& BuildConfigMigrations() {
 }
 
 void ApplySettingPair(std::string_view key, std::string_view value, TraySettings& out) {
-  if (key == kSettingTrayEnabled) {
+  if (key == kSettingFileAssociations) {
+    out.file_associations = DecodeFileAssociations(value);
+  } else if (key == kSettingTrayEnabled) {
     out.tray_enabled = (value == "true");
   } else if (key == kSettingLightweight) {
     out.lightweight = (value == "true");
@@ -193,7 +195,7 @@ TraySettings ConfigDbService::ReadStartupSettingsSync(const std::string& db_path
       "SELECT key, value FROM settings WHERE key IN "
       "('tray.enabled', 'tray.lightweight', 'theme.mode', 'theme.preset', 'ui.language', "
       "'mcp.enabled', 'mcp.host', 'mcp.port', 'mcp.read_only', 'query.page_size', "
-      "'redis.view_mode')",
+      "'redis.view_mode', 'files.associations')",
       [&result](const sqlite::RowView& row) -> sqlite::Result<void> {
         auto key = row.Get<std::string>("key");
         if (!key) {

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.4)
 
-project(dbpp VERSION 0.4.12 DESCRIPTION "ADBC data manager built with HuxerUI" LANGUAGES NONE)
+project(dbpp VERSION 0.4.13 DESCRIPTION "ADBC data manager built with HuxerUI" LANGUAGES NONE)
 
 # `import std` 的 experimental 门控与工具链语言必须在任何子项目前初始化。
 list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -43,7 +43,8 @@ if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif ()
 
-# HuxerUI 源码目录：优先使用 CI/本地检出的 third_party/huxerui，回落到同级 ../HuxerUI-fork。
+# cmake -P cmake/FetchDependencies.cmake 供本地和 CI 准备固定版本及托盘补丁。
+# 仍支持手动指定兼容的源码路径，配置阶段不联网。
 if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/huxerui/CMakeLists.txt")
     set(_dbpp_default_huxerui_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/huxerui")
 else ()
@@ -80,6 +81,12 @@ if (NOT EXISTS "${DBPP_CODEEDITOR_DIR}/CMakeLists.txt")
 endif ()
 if (NOT EXISTS "${DBPP_DATATABLE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "DBPP_DATATABLE_DIR does not contain a Lib-DataTable checkout: ${DBPP_DATATABLE_DIR}")
+endif ()
+
+file(STRINGS "${DBPP_HUXERUI_DIR}/include/huxerui/app.h" _dbpp_initial_window
+        REGEX "bool create_initial_window")
+if (NOT _dbpp_initial_window)
+    message(FATAL_ERROR "db++ requires deferred window creation. Run cmake -P cmake/FetchDependencies.cmake and use third_party/huxerui.")
 endif ()
 
 set(HUXERUI_BUILD_SHARED ON CACHE BOOL "" FORCE)
@@ -173,15 +180,13 @@ endif ()
 huxerui_add_app(dbpp
         SOURCES
             ${DBPP_SOURCES}
-        RESOURCES
-            "${CMAKE_CURRENT_SOURCE_DIR}/resources"
-        RESOURCE_NAMESPACE
-            app
         BUNDLE_NAME
             "db++"
         BUNDLE_IDENTIFIER
             "dev.farna.dbpp"
 )
+# HuxerUI 0.9.7 resolves locales from sibling folders (strings, strings-zh).
+huxerui_add_resources(dbpp ROOT resources NAMESPACE app)
 
 if (WIN32)
     if (HUXERUI_WINDOWS_MANIFEST)
@@ -222,6 +227,7 @@ huxerui_use_library(dbpp
 # ---- dbpp_core C++23 模块静态库（供 dbpp 与无窗口单元测试复用） -----------
 add_library(dbpp_core STATIC
         src/settings.cpp
+        src/file_associations.cpp
         src/i18n.cpp
         src/value_decoder.cpp
         src/value_decoder_json.cpp
@@ -274,6 +280,7 @@ target_sources(dbpp_core PUBLIC
         FILE_SET CXX_MODULES
         BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
         FILES
+            src/file_associations.cppm
             src/settings.cppm
             src/i18n.cppm
             src/value_decoder.cppm
@@ -307,9 +314,18 @@ target_link_libraries(dbpp_core PUBLIC
         adbc_driver_manager_shared
         nanoarrow
 )
+# Default applications are user choices. Keep OS-specific APIs out of the UI.
 if (WIN32)
-    target_link_libraries(dbpp_core PUBLIC ws2_32)
+    target_sources(dbpp_core PRIVATE platform/windows/file_associations.cpp)
+    target_link_libraries(dbpp_core PUBLIC ws2_32 shell32 shlwapi advapi32)
     target_compile_definitions(dbpp_core PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+elseif (APPLE)
+    target_sources(dbpp_core PRIVATE platform/macos/file_associations.cpp
+            platform/macos/file_associations.mm)
+    set_source_files_properties(platform/macos/file_associations.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(dbpp_core PUBLIC "-framework AppKit" "-framework UniformTypeIdentifiers")
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(dbpp_core PRIVATE platform/linux/file_associations.cpp)
 endif ()
 target_compile_definitions(dbpp_core PRIVATE
         DBPP_SQLITE_DRIVER_PATH="$<TARGET_FILE:adbc_driver_sqlite_shared>"
@@ -417,6 +433,11 @@ file(CREATE_LINK "/opt/dbpp/dbpp" "$ENV{DESTDIR}/usr/bin/dbpp" SYMBOLIC)
     )
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/dbpp.desktop"
             DESTINATION /usr/share/applications
+            COMPONENT "${DBPP_APP_INSTALL_COMPONENT}"
+    )
+    # SQLite needs extra globs. SQL scripts use the standard application/sql MIME type.
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/dbpp-sqlite.xml"
+            DESTINATION /usr/share/mime/packages
             COMPONENT "${DBPP_APP_INSTALL_COMPONENT}"
     )
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"

@@ -5,9 +5,11 @@ module;
 export module dbpp.settings;
 
 import std;
+export import dbpp.file_associations;
 
 export namespace dbpp {
 
+inline constexpr std::string_view kSettingFileAssociations = "files.associations";
 inline constexpr std::string_view kSettingTrayEnabled = "tray.enabled";
 inline constexpr std::string_view kSettingLightweight = "tray.lightweight";
 inline constexpr std::string_view kSettingThemeMode = "theme.mode";
@@ -80,6 +82,7 @@ struct TraySettings {
   bool mcp_read_only = true;
   std::int64_t default_page_size = kDefaultPageSize;
   RedisBrowserViewMode redis_view_mode = RedisBrowserViewMode::Table;
+  FileAssociations file_associations{};
 
   bool operator==(const TraySettings&) const = default;
 };
@@ -110,10 +113,13 @@ struct SettingsModel {
   huxerui::State<bool> mcp_read_only{true};
   huxerui::State<std::int64_t> default_page_size{kDefaultPageSize};
   huxerui::State<RedisBrowserViewMode> redis_view_mode{RedisBrowserViewMode::Table};
+  huxerui::State<FileAssociations> file_associations{FileAssociations{}};
+  huxerui::State<bool> applying_associations{false};
   std::string path;
   std::function<void(std::string, std::string)> persist_setting;
 
   void Load();
+  bool SetFileAssociations(const FileAssociations& value);
   bool SetTrayEnabled(bool enabled);
   bool SetLightweight(bool value);
   bool SetThemeMode(ThemeMode mode);

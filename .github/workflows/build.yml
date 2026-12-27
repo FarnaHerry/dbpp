@@ -5,9 +5,8 @@
 #   * Linux：ubuntu:24.04 容器 + clang-21 / libc++-21-dev（含重写 libc++.modules.json 路径）；
 #   * Windows：MSVC + CMake 4.4.2 + Ninja；
 #   * macOS：Homebrew llvm clang++ / libc++ + 生成 libc++.modules.json；
-#   * 通过 cmake/FindSQLite3.cmake（DBPP_USE_VENDORED_SQLITE3=ON）直接编译 Lib-SQLite
-#     内置 SQLite3，与 HuxerUI::SQLite 共用同一份 SQLite 源码，避免各平台依赖外部 sqlite3；
-#   * HuxerUI、Lib-SQLite 与 Lib-CodeEditor 源码钉在 COMMIT，分别 clone 到 third_party/{huxerui,Lib-SQLite,Lib-CodeEditor}/（已 gitignore）。
+#   * cmake/FetchDependencies.cmake 固定 HuxerUI 和配套库版本，应用托盘启动补丁。
+#   * cmake/FindSQLite3.cmake 与 Lib-SQLite 共用校验过的 SQLite 源码。
 
 name: build
 
@@ -31,14 +30,6 @@ permissions:
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  HUXERUI_REPO: 'https://github.com/FarnaHerry/HuxerUI.git'
-  HUXERUI_COMMIT: 'ee17f64ab47fe9f49ea3e60bffd7aa7ee554e8e2'
-  LIB_SQLITE_REPO: 'https://github.com/FarnaHerry/Lib-SQLite.git'
-  LIB_SQLITE_COMMIT: '882665a9772cc973b1cbfb7f491913703da1d636'
-  LIB_CODEEDITOR_REPO: 'https://github.com/FarnaHerry/Lib-CodeEditor.git'
-  LIB_CODEEDITOR_COMMIT: 'ee5b0cf8ac53f23f9816c1aedd52a6b90c3d696c'
 
 jobs:
   # ------------------------------------------------------------------ Linux
@@ -76,7 +67,8 @@ jobs:
         run: |
           apt-get install -y --no-install-recommends \
             clang-21 libc++-21-dev g++ ninja-build pkg-config file binutils gzip xz-utils \
-            python3 python3-pip libgtk-4-dev libepoxy-dev libsoup-3.0-dev dpkg-dev rpm
+            python3 python3-pip libgtk-4-dev libepoxy-dev libsoup-3.0-dev dpkg-dev rpm \
+            desktop-file-utils shared-mime-info
           python3 -m pip install --break-system-packages -q cmake==4.4.2
           cmake --version | head -1
           clang++-21 --version | head -1
@@ -115,16 +107,8 @@ jobs:
           printf '%s\n' "${patchelf_root}/bin" >> "${GITHUB_PATH}"
           "${patchelf_root}/bin/patchelf" --version
 
-      - name: Fetch HuxerUI & Lib-SQLite sources (pinned)
-        shell: bash
-        run: |
-          set -euo pipefail
-          git clone --filter=blob:none "$HUXERUI_REPO" third_party/huxerui
-          git -C third_party/huxerui checkout "$HUXERUI_COMMIT"
-          git clone --filter=blob:none "$LIB_SQLITE_REPO" third_party/Lib-SQLite
-          git -C third_party/Lib-SQLite checkout "$LIB_SQLITE_COMMIT"
-          git clone --filter=blob:none "$LIB_CODEEDITOR_REPO" third_party/Lib-CodeEditor
-          git -C third_party/Lib-CodeEditor checkout "$LIB_CODEEDITOR_COMMIT"
+      - name: Prepare pinned dependencies
+        run: cmake -P cmake/FetchDependencies.cmake
 
       - name: Configure
         run: |
@@ -162,9 +146,7 @@ jobs:
             fi
           done
           patchelf --set-rpath '$ORIGIN/lib' dist-src/dbpp
-          mkdir -p dist-src/share/applications dist-src/share/icons/hicolor/256x256/apps
-          cp platform/linux/dbpp.desktop dist-src/share/applications/dbpp.desktop
-          cp assets/icon.png dist-src/share/icons/hicolor/256x256/apps/dbpp.png
+          cp -a dist-root/usr/share dist-src/
           test -x dist-src/dbpp
           test -f dist-src/dbpp.resources/huxerui/resources.bin
           test -f dist-src/lib/libhuxerui.so
@@ -252,7 +234,12 @@ jobs:
           HOME="$tmp_home" XDG_DATA_HOME="$tmp_home/.local/share" \
             scripts/install.sh --version 0.0.0 --download-base "file://$tmp_rel" --require-checksum
           "$tmp_home/.local/bin/dbpp" --version
-          test -f "$tmp_home/.local/share/applications/dbpp.desktop"
+          desktop-file-validate "$tmp_home/.local/share/applications/dbpp.desktop"
+          grep -Fq 'application/vnd.sqlite3=dbpp.desktop;' "$tmp_home/.local/share/applications/mimeinfo.cache"
+          grep -Fq 'application/sql=dbpp.desktop;' "$tmp_home/.local/share/applications/mimeinfo.cache"
+          for ext in db db3 sqlite sqlite3; do
+            grep -Fq "application/vnd.sqlite3:*.$ext" "$tmp_home/.local/share/mime/globs2"
+          done
           test -f "$tmp_home/.local/share/icons/hicolor/256x256/apps/dbpp.png"
           test "$(cat "$tmp_home/.local/share/dbpp/dbpp.sqlite3")" = "keep-me"
           HOME="$tmp_home" XDG_DATA_HOME="$tmp_home/.local/share" \
@@ -260,6 +247,7 @@ jobs:
           test ! -e "$tmp_home/.local/bin/dbpp"
           test ! -e "$tmp_home/.local/opt/dbpp"
           test ! -e "$tmp_home/.local/share/applications/dbpp.desktop"
+          test ! -e "$tmp_home/.local/share/mime/packages/dbpp-sqlite.xml"
           test ! -e "$tmp_home/.local/share/icons/hicolor/256x256/apps/dbpp.png"
           test "$(cat "$tmp_home/.local/share/dbpp/dbpp.sqlite3")" = "keep-me"
 
@@ -296,17 +284,6 @@ jobs:
         shell: pwsh
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
 
-      - name: Fetch HuxerUI & Lib-SQLite sources (pinned)
-        shell: bash
-        run: |
-          set -euo pipefail
-          git clone --filter=blob:none "$HUXERUI_REPO" third_party/huxerui
-          git -C third_party/huxerui checkout "$HUXERUI_COMMIT"
-          git clone --filter=blob:none "$LIB_SQLITE_REPO" third_party/Lib-SQLite
-          git -C third_party/Lib-SQLite checkout "$LIB_SQLITE_COMMIT"
-          git clone --filter=blob:none "$LIB_CODEEDITOR_REPO" third_party/Lib-CodeEditor
-          git -C third_party/Lib-CodeEditor checkout "$LIB_CODEEDITOR_COMMIT"
-
       - name: Ensure CMake >= 4.4 and Ninja
         shell: pwsh
         run: |
@@ -325,6 +302,9 @@ jobs:
 
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Prepare pinned dependencies
+        run: cmake -P cmake/FetchDependencies.cmake
 
       - name: Configure
         shell: pwsh
@@ -424,6 +404,22 @@ jobs:
             & .\scripts\install.ps1 -Version 0.0.0 -DownloadBase $tmpRel -InstallDir $tmpInstall -NoModifyPath -NoShortcut -NoUninstallEntry -RequireChecksum
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = Join-Path $tmpInstall 'dbpp.exe'
+            $classes = 'HKEY_CURRENT_USER\Software\Classes'
+            $registered = 'HKEY_CURRENT_USER\Software\RegisteredApplications'
+            $capabilities = [Microsoft.Win32.Registry]::GetValue($registered, 'dbpp', '')
+            if ($capabilities -ne 'Software\dev.farna.dbpp\Capabilities') { throw 'db++ missing in Default apps' }
+            $extensions = @('.db', '.db3', '.sqlite', '.sqlite3', '.sql')
+            foreach ($ext in $extensions) {
+              $progId = if ($ext -eq '.sql') { 'dbpp.SQLScript' } else { 'dbpp.SQLite3' }
+              $command = [Microsoft.Win32.Registry]::GetValue("$classes\$progId\shell\open\command", '', '')
+              if ($command -ne ('"{0}" "%1"' -f $psi.FileName)) { throw "Invalid open command for ${ext}: $command" }
+              if ($null -eq [Microsoft.Win32.Registry]::GetValue("$classes\$ext\OpenWithProgids", $progId, $null)) {
+                throw "Missing db++ association for $ext"
+              }
+              if ([Microsoft.Win32.Registry]::GetValue("HKEY_CURRENT_USER\$capabilities\FileAssociations", $ext, '') -ne $progId) {
+                throw "Default apps does not list $ext"
+              }
+            }
             $psi.Arguments = '--version'
             $psi.WorkingDirectory = $tmpInstall
             $psi.UseShellExecute = $false
@@ -442,6 +438,15 @@ jobs:
             $proc.Dispose()
             if ((Get-Content -LiteralPath $dataMarker -Raw) -ne 'keep-me') { throw 'User data marker modified during install' }
             & .\scripts\install.ps1 -Uninstall -InstallDir $tmpInstall
+            if ($null -ne [Microsoft.Win32.Registry]::GetValue($registered, 'dbpp', $null)) {
+              throw 'Stale db++ entry in Default apps'
+            }
+            foreach ($ext in $extensions) {
+              $progId = if ($ext -eq '.sql') { 'dbpp.SQLScript' } else { 'dbpp.SQLite3' }
+              if ($null -ne [Microsoft.Win32.Registry]::GetValue("$classes\$ext\OpenWithProgids", $progId, $null)) {
+                throw "Stale db++ association for $ext"
+              }
+            }
             if (Test-Path -LiteralPath $tmpInstall) { throw "Install directory was not removed: $tmpInstall" }
             if ((Get-Content -LiteralPath $dataMarker -Raw) -ne 'keep-me') { throw 'User data marker modified during uninstall' }
           } finally {
@@ -487,11 +492,7 @@ jobs:
           cmake --version | Select-Object -First 1
 
       - name: Fetch HuxerUI packaging script
-        shell: bash
-        run: |
-          set -euo pipefail
-          git clone --filter=blob:none "$HUXERUI_REPO" third_party/huxerui
-          git -C third_party/huxerui checkout "$HUXERUI_COMMIT"
+        run: cmake -DDBPP_HUXERUI_ONLY=ON -P cmake/FetchDependencies.cmake
 
       - name: Download staged installer inputs
         uses: actions/download-artifact@v8
@@ -560,16 +561,6 @@ jobs:
           DEVELOPER_DIR="$dev_dir" xcodebuild -version
           DEVELOPER_DIR="$dev_dir" xcrun clang++ --version
 
-      - name: Fetch HuxerUI & Lib-SQLite sources (pinned)
-        run: |
-          set -euo pipefail
-          git clone --filter=blob:none "$HUXERUI_REPO" third_party/huxerui
-          git -C third_party/huxerui checkout "$HUXERUI_COMMIT"
-          git clone --filter=blob:none "$LIB_SQLITE_REPO" third_party/Lib-SQLite
-          git -C third_party/Lib-SQLite checkout "$LIB_SQLITE_COMMIT"
-          git clone --filter=blob:none "$LIB_CODEEDITOR_REPO" third_party/Lib-CodeEditor
-          git -C third_party/Lib-CodeEditor checkout "$LIB_CODEEDITOR_COMMIT"
-
       - name: Install dependencies (brew llvm + cmake + ninja)
         run: |
           set -euo pipefail
@@ -591,6 +582,9 @@ jobs:
           echo "LLVM_PREFIX=$llvm_prefix" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/dbpp-tools/bin/cmake" --version | head -1
           "$RUNNER_TEMP/dbpp-tools/bin/ninja" --version
+
+      - name: Prepare pinned dependencies
+        run: cmake -P cmake/FetchDependencies.cmake
 
       - name: Configure
         run: |
@@ -637,6 +631,16 @@ jobs:
           test -x "$bundle/Contents/MacOS/${app_target}"
           test -f "$bundle/Contents/Resources/HuxerUI/huxerui/resources.bin"
           test -f "$bundle/Contents/Resources/AppIcon.icns"
+          python3 - "$bundle/Contents/Info.plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              info = plistlib.load(f)
+          types = {uti for doc in info["CFBundleDocumentTypes"] for uti in doc["LSItemContentTypes"]}
+          extensions = {ext: t["UTTypeIdentifier"] for t in info["UTImportedTypeDeclarations"]
+                        for ext in t["UTTypeTagSpecification"]["public.filename-extension"]}
+          assert set(extensions) == {"db", "db3", "sqlite", "sqlite3", "sql"}
+          assert len(set(extensions.values())) == 5 and set(extensions.values()) <= types
+          PY
           ls "$bundle/Contents/Frameworks"/libhuxerui*.dylib >/dev/null
           ls "$bundle/Contents/Frameworks"/libadbc_driver_manager*.dylib >/dev/null
           ls "$bundle/Contents/Frameworks"/libadbc_driver_sqlite*.dylib >/dev/null

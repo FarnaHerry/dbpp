@@ -17,10 +17,10 @@ ADBC 兼容其它数据库），规模不大，规则直接索引到源文件；
 | CLI 子命令、参数解析、JSON/表格输出 | src/cli.cppm、src/cli.cpp、platform/*/main.cpp、tests/test_cli.cpp |
 | ADBC 管理器、dbpp.sqlite3 与在线安装 | src/config_db.*、src/db_profiles_limit.cpp、src/driver_installer.* 与 README |
 | 托盘、单实例、关闭策略、轻量级模式、设置存储 | src/ui/tray.h 注释、src/ui/tray.cpp、src/instance.*、src/settings.*、src/config_db.* |
-| 国际化（中/英、语言切换） | src/i18n.*、resources/strings/{default,zh}.properties、src/settings.*（GUI 走 ProvideEnvironment/UseString，Worker/后端走 Tr/TrFmt） |
+| 国际化（中/英、语言切换） | src/i18n.*、resources/{strings,strings-zh}/default.properties、src/settings.*（GUI 走 ProvideEnvironment/UseString，Worker/后端走 Tr/TrFmt） |
 | 主题/配色 | src/ui/theme.h、src/ui/theme_palette.h、src/ui/theme_palette.cpp、src/ui/theme.cpp（预设 + SemanticColors Token，禁止散落硬编码色值） |
-| 图标与打包 | resources/（运行时资源包，app::images::* / app::strings::*）、assets/（平台二进制图标）、platform/ 与 CMakeLists.txt |
-| CI、安装器与发版 | .github/workflows/build.yml、scripts/、cmake/{CxxImportStdGate,FindSQLite3}.cmake、platform/{windows,macos}/ 与 tests/ |
+| 图标、文件关联与打包 | resources/（运行时资源包，app::images::* / app::strings::*）、assets/（平台二进制图标）、platform/ 与 CMakeLists.txt；文件关联同步 src/file_associations.*、platform/*/file_associations.*、scripts/install.*、src/ui/settings_page.cpp、src/ui/tray.cpp 与 src/ui/app_shell.cpp（.sql 仅载入编辑器，不自动执行） |
+| CI、安装器与发版 | .github/workflows/build.yml、scripts/、cmake/{CxxImportStdGate,FetchDependencies,FindSQLite3}.cmake、platform/{windows,macos}/ 与 tests/ |
 
 ## 全局底线
 
@@ -33,10 +33,12 @@ ADBC 兼容其它数据库），规模不大，规则直接索引到源文件；
 - 托盘拥有应用生命周期：AppOptions 必须保持 `quit_on_last_window_closed = false`、`create_initial_window = false`；窗口一律经 `TrayRuntime::ShowWindow`（OpenWindow）创建，不要绕过托盘直接退出。
 - 轻量级模式关闭窗口会销毁全部 UI 状态并断开所有 ADBC 会话，唤出后是干净状态——这是设计行为。托盘不可用时关闭必须走确认退出对话框，不得让窗口无入口可唤回。
 - `MainWindowOptions`（src/ui/tray.cpp）与 AppOptions.window 必须一致；UI 根工厂唯一来源是 src/ui/root.h 的 AppRoot。
-- UI 颜色、渐变与控件样式统一经 `src/ui/theme.*` 的预设与 `SemanticColors` Token 管理，禁止在业务页面散落硬编码色值；桌面端与后端文案经 `resources/strings/{default,zh}.properties` 与 `src/i18n.*` 维护中/英双语（默认跟随系统并可在设置即时切换，保持 CLI 输出与 JSON schema 稳定）。运行时资源放 resources/，Windows .ico 与 Linux 安装图标放 assets/，macOS .icns 放 platform/macos/，三者职责不混用。
+- UI 颜色、渐变与控件样式统一经 `src/ui/theme.*` 的预设与 `SemanticColors` Token 管理，禁止在业务页面散落硬编码色值；桌面端与后端文案经 `resources/{strings,strings-zh}/default.properties` 与 `src/i18n.*` 维护中/英双语（默认跟随系统并可在设置即时切换，保持 CLI 输出与 JSON schema 稳定）。运行时资源放 resources/，Windows .ico 与 Linux 安装图标放 assets/，macOS .icns 放 platform/macos/，三者职责不混用。
 - 平台入口只在 platform/<os>/main.cpp；Linux 桌面集成依赖二进制名与 dbpp.desktop 的 `Exec=dbpp`、`StartupWMClass=dbpp` 一致，改名需同步。
 
 ## 最低验证命令
+
+首次构建或升级依赖时先执行 `cmake -P cmake/FetchDependencies.cmake`，同步本地与 CI 的固定版本、`cmake/huxerui-desktop.patch` 和 SQLite 源码。更换依赖路径后需重新配置 CMake。
 
 ```bash
 cmake --build build --target dbpp

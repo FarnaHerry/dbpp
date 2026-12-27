@@ -21,6 +21,8 @@ module;
 #endif
 #endif
 
+#include <huxerui/file.h>
+
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -442,6 +444,12 @@ void NotifyExistingProcess(long long pid) {
 
 } // namespace
 
+bool InstanceOpenRequest::IsSqlScript() const {
+  const std::string_view path = uri;
+  return (!path.contains("://") || path.starts_with("file://")) && path.size() >= 4 &&
+         LowerAscii(path.substr(path.size() - 4)) == ".sql";
+}
+
 std::optional<InstanceOpenRequest> PeekEnvOpenRequest() {
   const char* open_path = std::getenv("DBPP_OPEN");
   if (open_path == nullptr || *open_path == '\0') {
@@ -450,6 +458,14 @@ std::optional<InstanceOpenRequest> PeekEnvOpenRequest() {
   const char* driver = std::getenv("DBPP_DRIVER");
   InstanceOpenRequest req;
   req.uri = open_path;
+  // Resolve a relative script in the launching process, before forwarding it.
+  if (req.IsSqlScript() && !req.uri.starts_with("file://")) {
+    try {
+      req.uri = huxerui::File(req.uri).Path();
+    } catch (const std::invalid_argument&) {
+      // Keep the original path for the GUI's read error.
+    }
+  }
   if (driver != nullptr && *driver != '\0') {
     req.driver_path = driver;
   }

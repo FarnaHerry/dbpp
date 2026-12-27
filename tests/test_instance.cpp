@@ -243,6 +243,13 @@ int main(int argc, char** argv) {
   Expect(!dbpp::TakePendingInstanceOpenRequest(temp.path).has_value(),
          "Forwarded open request must be cleared after consumption");
 
+  const std::string script = "/tmp/second launch 50%.SQL";
+  Expect(RunSelfSubprocess(self_exe, {"--child-probe", temp.path.string(), script}) == 0,
+         "Secondary script launch must reach the existing instance");
+  const auto file = dbpp::TakePendingInstanceOpenRequest(temp.path);
+  Expect(file && file->uri == script && file->IsSqlScript(),
+         "Forwarded script path must reach the editor unchanged");
+
   dbpp::MarkInstanceClosing();
   dbpp::MarkInstanceRunning();
 

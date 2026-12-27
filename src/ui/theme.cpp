@@ -127,7 +127,7 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
                                     : Color::Rgb(0, 0, 0, 0.08F);
       const Color press = light_ink ? Color::Rgb(255, 255, 255, 0.22F)
                                     : Color::Rgb(0, 0, 0, 0.14F);
-      style.background = semantic.primary_button_fill;
+      style.normal.background = semantic.primary_button_fill;
       style.label_style =
           TextStyle{Font::System(font_size_px).WithWeight(FontWeight::Medium),
                     semantic.on_primary_button};
@@ -136,7 +136,7 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
       break;
     }
     case ButtonTone::Danger:
-      style.background = VisualFill{semantic.danger_container};
+      style.normal.background = VisualFill{semantic.danger_container};
       style.label_style =
           TextStyle{Font::System(font_size_px).WithWeight(FontWeight::Medium), semantic.danger};
       style.indication = TintedIndication(WithAlpha(semantic.danger, 0.12F),
@@ -144,7 +144,7 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
       border_color = WithAlpha(semantic.danger, 0.45F);
       break;
     case ButtonTone::DangerSolid:
-      style.background = VisualFill{semantic.danger_solid};
+      style.normal.background = VisualFill{semantic.danger_solid};
       style.label_style =
           TextStyle{Font::System(font_size_px).WithWeight(FontWeight::SemiBold),
                     semantic.on_danger};
@@ -153,7 +153,7 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
       border_color = Color::Transparent();
       break;
     case ButtonTone::Subtle:
-      style.background = VisualFill{Color::Transparent()};
+      style.normal.background = VisualFill{Color::Transparent()};
       style.label_style =
           TextStyle{Font::System(font_size_px), spec.colors.on_surface_variant};
       style.indication =
@@ -162,7 +162,7 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
       break;
     case ButtonTone::Default:
     default:
-      style.background = VisualFill{spec.colors.surface};
+      style.normal.background = VisualFill{spec.colors.surface};
       style.label_style = TextStyle{Font::System(font_size_px), spec.colors.on_surface};
       style.indication =
           TintedIndication(semantic.hover_fill, semantic.press_fill, spec.colors.primary);
@@ -178,7 +178,7 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
   const ThemeSpec& spec = UseTheme();
   const SemanticColors& semantic = UseEnvironment<SemanticColors>();
   ButtonStyle style = UseEnvironment<ButtonStyle>();
-  style.corner_radii = CornerRadii{6.0F};
+  style.normal.corner_radii = CornerRadii{6.0F};
   const Color border_color =
       ConfigureActionButtonStyle(style, tone, spec, semantic, font_size::kBody);
 
@@ -193,7 +193,7 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
   const ThemeSpec& spec = UseTheme();
   const SemanticColors& semantic = UseEnvironment<SemanticColors>();
   ButtonStyle style = UseEnvironment<ButtonStyle>();
-  style.corner_radii = CornerRadii{6.0F};
+  style.normal.corner_radii = CornerRadii{6.0F};
   style.minimum_height = height;
   style.padding = EdgeInsets::Symmetric(horizontal_padding, 0.0F);
   const Color border_color =
@@ -213,62 +213,59 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
     std::optional<Color> icon_tint) {
   const ThemeSpec& spec = UseTheme();
   const SemanticColors& semantic = UseEnvironment<SemanticColors>();
-  auto interaction = UseState(InteractionState{});
-  const InteractionState state = interaction.Get();
-  const bool hovered = enabled && (state.hovered || state.focus_visible);
-  const bool pressed = enabled && state.pressed;
 
   VisualFill bg{Color::Transparent()};
   Color border_color = Color::Transparent();
   Color resolved_tint = icon_tint.value_or(spec.colors.on_surface);
+  Indication indication =
+      TintedIndication(semantic.hover_fill, semantic.press_fill, spec.colors.primary);
 
   if (tone == ButtonTone::Primary) {
     if (enabled) {
       bg = semantic.primary_button_fill;
       resolved_tint = icon_tint.value_or(semantic.on_primary_button);
+      const bool light_ink = semantic.on_primary_button.red > 0.5F;
+      indication = TintedIndication(
+          light_ink ? Color::Rgb(255, 255, 255, 0.14F) : Color::Rgb(0, 0, 0, 0.08F),
+          light_ink ? Color::Rgb(255, 255, 255, 0.22F) : Color::Rgb(0, 0, 0, 0.14F),
+          spec.colors.primary);
     } else {
       bg = VisualFill{spec.colors.surface_container_low};
       border_color = semantic.border_subtle;
-      resolved_tint = WithAlpha(spec.colors.on_surface_variant, 0.45F);
     }
-  } else if (tone == ButtonTone::Subtle) {
-    bg = pressed ? VisualFill{semantic.press_fill}
-                 : (hovered ? VisualFill{semantic.hover_fill} : VisualFill{Color::Transparent()});
-    if (!enabled) {
-      resolved_tint = WithAlpha(spec.colors.on_surface_variant, 0.45F);
-    }
-  } else {
-    bg = pressed ? VisualFill{semantic.press_fill}
-                 : (hovered ? VisualFill{semantic.hover_fill} : VisualFill{spec.colors.surface});
-    border_color = hovered ? semantic.border_strong : semantic.border_subtle;
-    if (!enabled) {
-      bg = VisualFill{spec.colors.surface_container_low};
-      resolved_tint = WithAlpha(spec.colors.on_surface_variant, 0.45F);
-    }
+  } else if (tone == ButtonTone::Default) {
+    bg = VisualFill{enabled ? spec.colors.surface : spec.colors.surface_container_low};
+    border_color = semantic.border_subtle;
   }
 
-  View btn =
-      Row{TintedIcon(icon, resolved_tint, icon_size)}
+  IconButtonStyle style = UseEnvironment<IconButtonStyle>();
+  style.normal.foreground = resolved_tint;
+  style.disabled.foreground = WithAlpha(spec.colors.on_surface_variant, 0.45F);
+  style.icon_size = icon_size;
+  style.minimum_interactive_size = size;
+  style.state_layer_size = size;
+  style.normal.corner_radii = CornerRadii{6.0F};
+  style.indication = std::move(indication);
+
+  View button =
+      IconButton(icon, tooltip)
+          .OnClick([on_click = std::move(on_click), enabled] {
+            if (enabled && on_click) {
+              on_click();
+            }
+          })
           .With(Grow(0.0F),
                 Frame{.width = size, .height = size, .min_width = size, .max_width = size,
                       .min_height = size, .max_height = size},
-                MainAlign{MainAxisAlignment::Center}, CrossAlign{CrossAxisAlignment::Center},
                 CornerRadius{6.0F}, Background{std::move(bg)}, Border{border_color, 1.0F},
-                InteractionSink{interaction}, Enabled{enabled}, Tooltip(std::move(tooltip)));
-  if (tone == ButtonTone::Primary && enabled && (pressed || hovered)) {
-    btn = std::move(btn).With(Opacity{pressed ? 0.80F : 0.90F});
-  }
-  return std::move(btn).OnClick([on_click = std::move(on_click), enabled] {
-    if (enabled && on_click) {
-      on_click();
-    }
-  });
+                Enabled{enabled}, Tooltip(std::move(tooltip)));
+  return Theme(OverrideIconButtonStyle(std::move(style)), std::move(button));
 }
 
 [[huxerui::composable]] View CompactTextField(View field, float height, float horizontal_padding,
                                               float font_size_px) {
   TextFieldStyle style = UseEnvironment<TextFieldStyle>();
-  style.show_label = false;
+  style.label_placement = TextFieldLabelPlacement::Hidden;
   style.outlined.minimum_height = height;
   style.outlined.corner_radii = CornerRadii{6.0F};
   style.text_style.font = Font::System(font_size_px);
@@ -289,8 +286,8 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
   ButtonStyle style = UseEnvironment<ButtonStyle>();
   style.minimum_height = height;
   style.padding = EdgeInsets::Symmetric(6.0F, 0.0F);
-  style.corner_radii = CornerRadii{5.0F};
-  style.background = VisualFill{Color::Transparent()};
+  style.normal.corner_radii = CornerRadii{5.0F};
+  style.normal.background = VisualFill{Color::Transparent()};
   style.label_style =
       TextStyle{Font::Monospace(font_size::kCaption).WithWeight(FontWeight::Medium),
                 spec.colors.on_surface};
@@ -340,10 +337,10 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
   ButtonStyle style = UseEnvironment<ButtonStyle>();
   style.padding = EdgeInsets::Symmetric(10.0F, 4.0F);
   style.minimum_height = 26.0F;
-  style.corner_radii = CornerRadii{6.0F};
+  style.normal.corner_radii = CornerRadii{6.0F};
   Color border_color = Color::Transparent();
   if (active) {
-    style.background = VisualFill{spec.colors.primary_container};
+    style.normal.background = VisualFill{spec.colors.primary_container};
     style.label_style =
         TextStyle{Font::System(font_size::kChip).WithWeight(FontWeight::SemiBold),
                   spec.colors.on_primary_container};
@@ -351,7 +348,7 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
         TintedIndication(semantic.hover_fill, semantic.press_fill, spec.colors.primary);
     border_color = WithAlpha(spec.colors.primary, 0.50F);
   } else {
-    style.background = VisualFill{Color::Transparent()};
+    style.normal.background = VisualFill{Color::Transparent()};
     style.label_style =
         TextStyle{Font::System(font_size::kChip).WithWeight(FontWeight::Medium),
                   spec.colors.on_surface};
@@ -612,10 +609,9 @@ huxerui::Color ConfigureActionButtonStyle(ButtonStyle& style, ButtonTone tone,
           .OnClick(std::move(on_select));
 
   View close_area =
-      Text("×")
-          .Style(TextStyle{Font::System(13.0F), secondary})
-          .With(Padding{EdgeInsets{.top = 4.0F, .right = 8.0F, .bottom = 4.0F, .left = 4.0F}},
-                CornerRadius{4.0F})
+      TintedIcon(app::images::close, secondary, 11.0F)
+          .With(Padding{EdgeInsets{.top = 6.0F, .right = 7.0F, .bottom = 6.0F, .left = 4.0F}},
+                CornerRadius{4.0F}, Tooltip(app::strings::tab_ctx_close))
           .OnClick(std::move(on_close));
 
   const VisualFill indicator_fill =

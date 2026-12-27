@@ -1,7 +1,7 @@
 # db++
 
 SQLite 优先、通过 **Apache Arrow ADBC** 兼容其它数据库的桌面数据管理器。
-UI 使用本地 [HuxerUI](../HuxerUI-fork)（`farna/main`）和
+UI 使用 [HuxerUI 0.9.7](https://github.com/HuxerUI/HuxerUI/tree/7be80e975e3318e239bf64181d638c5c46a591ff) 和
 [HuxerUI/Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable)；数据库访问统一走
 [Apache Arrow ADBC](https://arrow.apache.org/adbc/) 驱动管理器。
 
@@ -27,6 +27,18 @@ UI 使用本地 [HuxerUI](../HuxerUI-fork)（`farna/main`）和
 
 ## 安装
 
+### 文件关联
+
+安装后，可在文件的「打开方式」中选择 **db++**。要让双击默认打开 db++，进入 **设置 → 文件关联**，勾选所需的后缀，点击「应用」。取消勾选并应用可恢复原来的打开方式。「刷新」会重新读取系统状态并放弃尚未应用的更改。
+
+`.db`、`.db3`、`.sqlite`、`.sqlite3` 会作为 SQLite 数据库打开。`.sql` 文件会在独立的 SQL 编辑器标签页中打开，支持 UTF-8 和带 BOM 的 UTF-8。打开时不绑定数据库，也不会执行脚本。需要执行时，请先选择连接，再点击执行按钮。
+
+- Linux 为选中的后缀添加当前用户的 MIME 规则，保留原有默认应用配置。需要 `update-mime-database` 和 `update-desktop-database`。移动便携版或卸载系统包前请先取消关联。
+- Windows 会打开系统「默认应用」。按所选后缀确认 db++，取消时选择页面提示的原应用，然后返回 db++ 点击「刷新」。
+- macOS 12 及以上版本通过系统设置默认应用。若系统将多个后缀识别为同一类型，需要一起更改。若没有可恢复的原应用，可在 Finder 的「显示简介」中选择打开方式并点击「全部更改」。
+
+Linux 系统包和用户安装脚本、Windows 图形安装器和 PowerShell 脚本、macOS 应用包均提供文件关联。Linux 使用 `--no-desktop` 或直接解压便携包时不会注册。部分 `.db` 文件使用其他数据库格式，db++ 会按 SQLite 尝试打开。
+
 ### 一键安装（推荐，免管理员权限）
 
 **Linux (`x86_64` / `aarch64`) & macOS (`Apple Silicon`)：**
@@ -42,8 +54,8 @@ irm https://github.com/FarnaHerry/dbpp/releases/latest/download/install.ps1 | ie
 ```
 
 常用环境变量 / 参数：
-- 指定版本：`DBPP_VERSION=0.4.12`（或传 `--version 0.4.12` / `-Version 0.4.12`）
-- 镜像/代理前缀：`DBPP_DOWNLOAD_BASE=https://mirror.example.com/dbpp/v0.4.12`
+- 指定版本：`DBPP_VERSION=0.4.13`（或传 `--version 0.4.13` / `-Version 0.4.13`）
+- 镜像/代理前缀：`DBPP_DOWNLOAD_BASE=https://mirror.example.com/dbpp/v0.4.13`
 - Windows 拉起图形安装器：`DBPP_USE_INSTALLER=1`（或 `-UseInstaller`）
 - 卸载（保留用户数据 `dbpp.sqlite3` 与已安装的 ADBC 驱动）：
   - Linux / macOS：`curl -fsSL https://github.com/FarnaHerry/dbpp/releases/latest/download/install.sh | bash -s -- --uninstall`
@@ -63,20 +75,27 @@ curl -fsSL https://farnaherry.github.io/dbpp/setup-repo.sh | sudo bash
 
 ## 构建与测试
 
-依赖：CMake ≥ 4.4、Ninja、支持 C++23 模块与 `import std` 的现代编译器（GCC ≥ 16 / Clang ≥ 21 + libc++ / MSVC）；Linux 源码构建需要 GTK4 ≥ 4.14、
-libepoxy、libsoup3 开发包。SQLite3 统一使用 [HuxerUI/Lib-SQLite](../HuxerUI-libs/Lib-SQLite) 自带源码（`3.53.4`，无重复 vendored 副本），ADBC 与 Lib-DataTable 均源码构建，开箱即编。
+需要 Git、CMake ≥ 4.4、Ninja 和支持 C++23 模块与 `import std` 的编译器（GCC ≥ 16、Clang ≥ 21 + libc++ 或 MSVC）。Linux 还需要 GTK4 ≥ 4.14、libepoxy 和 libsoup3 开发包。
+
+首次构建或更新依赖时，先在仓库根目录运行 `cmake -P cmake/FetchDependencies.cmake`。本地和 CI 共用这个脚本。它会在 `third_party/` 下准备固定版本的源码，配置和构建时可以离线使用。若旧构建目录缓存了其他源码路径，请用 `cmake --fresh` 重新配置。
 
 ```sh
+cmake -P cmake/FetchDependencies.cmake
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ./build/dbpp
 ```
 
-`DBPP_HUXERUI_DIR` 自动优先检测 `third_party/huxerui`，否则回落到
-`../HuxerUI-fork`；`DBPP_SQLITE_LIB_DIR` 自动优先检测 `third_party/Lib-SQLite`，否则回落到
-`../HuxerUI-libs/Lib-SQLite`；`DBPP_ADBC_DIR` 指向 `third_party/adbc`，`DBPP_DATATABLE_DIR`
-指向 `third_party/Lib-DataTable`。
+| 依赖 | 构建使用的版本 | CMake 源码路径变量 |
+| --- | --- | --- |
+| HuxerUI | 0.9.7（`7be80e9`），保留托盘延迟开窗和 GTK 二维渲染修复 | `DBPP_HUXERUI_DIR` |
+| Lib-CodeEditor | `a4d1409` | `DBPP_CODEEDITOR_DIR` |
+| Lib-SQLite | `6de8e54`，与 ADBC 共用经 SHA3-256 校验的 SQLite 3.55.0 源码 | `DBPP_SQLITE_LIB_DIR` |
+| Lib-DataTable | 随仓库提供，库源码对齐 `59f3f6b`，保留 db++ 的编辑和交互改动 | `DBPP_DATATABLE_DIR` |
+| Apache Arrow ADBC | 随仓库提供，发行版 25，C/C++ 1.13.0 | `DBPP_ADBC_DIR` |
+
+依赖脚本会修改本地 HuxerUI 的启动和 Linux 渲染代码和 Lib-SQLite 内的 SQLite 源码。已有依赖目录如含其他开发改动，请保留这些目录，在单独的工作目录准备依赖。也可以通过上表的变量指定兼容的本地源码。
 
 ## ADBC 管理器
 
@@ -184,10 +203,10 @@ src/ui/                HuxerUI 壳、四层数据库侧栏、统一连接/编辑
 src/i18n.*             中/英双语解析（跟随系统 / 手动覆盖）与后端消息翻译
 src/instance.*         跨平台 GUI 单实例锁与唤出/文件转发通道
 src/settings.*         dbpp.sqlite3 / 旧版 settings.tsv 读写与应用级 SettingsModel
-resources/             运行时资源包（数据库/密码显隐 SVG、logo、托盘图标、中/英双语 strings/*.properties）
+resources/             运行时资源包（数据库/密码显隐 SVG、logo、托盘图标、中/英双语 {strings,strings-zh}/default.properties）
 assets/                平台二进制图标（Linux icon.png、Windows icon.ico）
 cmake/                 构建模块（CxxImportStdGate.cmake 与 vendored SQLite3 探测 FindSQLite3.cmake）
-third_party/           ADBC、Lib-DataTable 与 vendor 依赖
+third_party/           ADBC、Lib-DataTable 和依赖脚本准备的源码
 platform/              平台入口与打包/安装器配置（desktop、WiX、plist、icns）
 scripts/               跨平台一键安装与卸载脚本（install.sh / install.ps1）
 tests/                 无窗口核心单元测试（CTest）

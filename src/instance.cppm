@@ -10,6 +10,8 @@ export namespace dbpp {
 struct InstanceOpenRequest {
   std::string uri;
   std::string driver_path;
+
+  [[nodiscard]] bool IsSqlScript() const;
 };
 
 [[nodiscard]] std::optional<InstanceOpenRequest> PeekEnvOpenRequest();

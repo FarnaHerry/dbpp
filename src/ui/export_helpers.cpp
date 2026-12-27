@@ -56,9 +56,9 @@ void ExportSqlWithPicker(std::shared_ptr<AdbcSession> adbc, std::string sql,
             .content_types = {std::string(info.content_type)},
         },
     };
-    const bool saved = co_await picker->SaveFileAsync(File(temp_path), options);
+    const SaveFileResult result = co_await picker->SaveFileAsync(File(temp_path), options);
     cleanup();
-    if (saved && notify) {
+    if (result.saved && notify) {
       notify(loc.Fmt(app::strings::sql_export_done, std::to_string(res.rows_written)));
     }
   });

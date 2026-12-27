@@ -1,0 +1,125 @@
+diff --git a/include/huxerui/app.h b/include/huxerui/app.h
+index a49fc64..4bd3ebe 100644
+--- a/include/huxerui/app.h
++++ b/include/huxerui/app.h
+@@ -384,2 +384,4 @@ struct AppOptions {
+   WindowOptions window{};
++  /// Desktop hosts can defer the first window to an application hook.
++  bool create_initial_window = true;
+   /// Width thresholds used by `UseViewportClass()`.
+diff --git a/platform/linux/linux_adapter.cpp b/platform/linux/linux_adapter.cpp
+index 325c449..b0ef5c3 100644
+--- a/platform/linux/linux_adapter.cpp
++++ b/platform/linux/linux_adapter.cpp
+@@ -3140,3 +3140,5 @@ int RunPlatformApplication(const Application& application) {
+   }
+-  UseApplication().OpenWindow(application.root_factory, application.options.window);
++  if (application.options.create_initial_window) {
++    UseApplication().OpenWindow(application.root_factory, application.options.window);
++  }
+   while (!runtime.Stopped()) g_main_context_iteration(nullptr, TRUE);
+diff --git a/platform/linux/linux_renderer.cpp b/platform/linux/linux_renderer.cpp
+index 4ae1af7..d7fc15b 100644
+--- a/platform/linux/linux_renderer.cpp
++++ b/platform/linux/linux_renderer.cpp
+@@ -2720,2 +2720,27 @@ void ApplySnapshotTransform(GtkSnapshot* snapshot, const Transform2D& transform)
+   }
++  // Keep 2D transforms in GSK's 2D categories instead of falling back to an opaque 3D matrix node.
++  if (transform.m12 == 0.0F && transform.m21 == 0.0F) {
++    if (transform.translate_x != 0.0F || transform.translate_y != 0.0F) {
++      graphene_point_t offset;
++      graphene_point_init(&offset, transform.translate_x, transform.translate_y);
++      gtk_snapshot_translate(snapshot, &offset);
++    }
++    if (transform.m11 != 1.0F || transform.m22 != 1.0F) {
++      gtk_snapshot_scale(snapshot, transform.m11, transform.m22);
++    }
++    return;
++  }
++#if GTK_CHECK_VERSION(4, 20, 0)
++  GskTransform* affine = gsk_transform_matrix_2d(
++      nullptr,
++      transform.m11,
++      transform.m12,
++      transform.m21,
++      transform.m22,
++      transform.translate_x,
++      transform.translate_y
++  );
++  gtk_snapshot_transform(snapshot, affine);
++  gsk_transform_unref(affine);
++#else
+   graphene_matrix_t matrix;
+@@ -2731,2 +2756,3 @@ void ApplySnapshotTransform(GtkSnapshot* snapshot, const Transform2D& transform)
+   gtk_snapshot_transform_matrix(snapshot, &matrix);
++#endif
+ }
+@@ -3128,21 +3154,28 @@ private:
+     const graphene_rect_t cairo_bounds = GrapheneRect(batch.bounds);
+-    cairo_t* context = gtk_snapshot_append_cairo(snapshot_, &cairo_bounds);
+-    CairoCommandPainter painter(impl_, context);
+-    for (const PaintCommand* command : batch.commands) {
+-      std::visit(
+-          [&painter, &batch, command](const auto& value) {
+-            using Value = std::decay_t<decltype(value)>;
+-            if constexpr (std::same_as<Value, DrawTextCommand>) {
+-              const auto* prepared = InternalAccess::TextLayoutForPaint(batch.drawing, *command);
+-              painter.Draw(value, prepared);
+-            } else if constexpr (CairoPaintCommand<Value>) {
+-              painter.Draw(value);
+-            } else {
+-              throw std::logic_error("HuxerUI GTK snapshot contains a non-Cairo command in a Cairo batch");
+-            }
+-          },
+-          *command
+-      );
++    // Record Cairo commands into a standalone node in local coordinates and attach it via append_node;
++    // gtk_snapshot_append_cairo can mis-scale active translate+scale transforms in GTK 4.22.
++    std::unique_ptr<GskRenderNode, decltype(&gsk_render_node_unref)> node(
++        gsk_cairo_node_new(&cairo_bounds), gsk_render_node_unref);
++    {
++      std::unique_ptr<cairo_t, decltype(&cairo_destroy)> context(
++          gsk_cairo_node_get_draw_context(node.get()), cairo_destroy);
++      CairoCommandPainter painter(impl_, context.get());
++      for (const PaintCommand* command : batch.commands) {
++        std::visit(
++            [&painter, &batch, command](const auto& value) {
++              using Value = std::decay_t<decltype(value)>;
++              if constexpr (std::same_as<Value, DrawTextCommand>) {
++                const auto* prepared = InternalAccess::TextLayoutForPaint(batch.drawing, *command);
++                painter.Draw(value, prepared);
++              } else if constexpr (CairoPaintCommand<Value>) {
++                painter.Draw(value);
++              } else {
++                throw std::logic_error("HuxerUI GTK snapshot contains a non-Cairo command in a Cairo batch");
++              }
++            },
++            *command
++        );
++      }
+     }
+-    cairo_destroy(context);
++    gtk_snapshot_append_node(snapshot_, node.get());
+     batch.commands.clear();
+diff --git a/platform/macos/appkit_adapter.mm b/platform/macos/appkit_adapter.mm
+index 058a0a8..da378b5 100644
+--- a/platform/macos/appkit_adapter.mm
++++ b/platform/macos/appkit_adapter.mm
+@@ -2293,3 +2293,5 @@ int RunPlatformApplication(const Application& application) {
+     }
+-    UseApplication().OpenWindow(application.root_factory, application.options.window);
++    if (application.options.create_initial_window) {
++      UseApplication().OpenWindow(application.root_factory, application.options.window);
++    }
+     [NSApplication.sharedApplication run];
+diff --git a/platform/windows/win32_adapter.cpp b/platform/windows/win32_adapter.cpp
+index f4f79be..dc13e41 100644
+--- a/platform/windows/win32_adapter.cpp
++++ b/platform/windows/win32_adapter.cpp
+@@ -3612,3 +3612,5 @@ int RunWin32PlatformApplication(const Application& application, Win32WindowReady
+     ui_dispatcher.Start();
+-    UseApplication().OpenWindow(application.root_factory, options);
++    if (application.options.create_initial_window) {
++      UseApplication().OpenWindow(application.root_factory, options);
++    }
+     const int result = application_runtime.Run();

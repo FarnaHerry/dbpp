@@ -187,6 +187,70 @@ function Remove-StartMenuShortcut {
   }
 }
 
+# Self-contained so the installed uninstaller can use the same ownership check.
+function Update-DbppFileAssociations {
+  param([string]$InstallDir, [bool]$Add)
+  $classes = 'HKEY_CURRENT_USER\Software\Classes'
+  $fileTypes = @(
+    @{ Id = 'dbpp.SQLite3'; Name = 'SQLite 3 Database'; Extensions = @('.db', '.db3', '.sqlite', '.sqlite3') }
+    @{ Id = 'dbpp.SQLScript'; Name = 'SQL Script'; Extensions = @('.sql') }
+  )
+  $capabilities = 'Software\dev.farna.dbpp\Capabilities'
+  $registered = 'HKEY_CURRENT_USER\Software\RegisteredApplications'
+  $exe = Join-Path $InstallDir 'dbpp.exe'
+  $command = '"{0}" "%1"' -f $exe
+  if ($Add) {
+    [Microsoft.Win32.Registry]::SetValue($registered, 'dbpp', $capabilities)
+    [Microsoft.Win32.Registry]::SetValue("HKEY_CURRENT_USER\$capabilities", 'ApplicationName', 'db++')
+    [Microsoft.Win32.Registry]::SetValue("HKEY_CURRENT_USER\$capabilities", 'ApplicationDescription', 'db++ SQLite Database Manager')
+    [Microsoft.Win32.Registry]::SetValue("HKEY_CURRENT_USER\$capabilities", 'ApplicationIcon', ('"{0}",0' -f $exe))
+  }
+  # Leave another installation's registration intact on uninstall.
+  if (-not $Add -and [Microsoft.Win32.Registry]::GetValue("$classes\dbpp.SQLite3\shell\open\command", '', '') -ne $command) {
+    return
+  }
+  foreach ($fileType in $fileTypes) {
+    $progId = $fileType.Id
+    $commandKey = "$classes\$progId\shell\open\command"
+    if ($Add) {
+      [Microsoft.Win32.Registry]::SetValue("$classes\$progId", '', $fileType.Name)
+      [Microsoft.Win32.Registry]::SetValue("$classes\$progId\DefaultIcon", '', ('"{0}",0' -f $exe))
+      [Microsoft.Win32.Registry]::SetValue($commandKey, '', $command)
+    } elseif ([Microsoft.Win32.Registry]::GetValue($commandKey, '', '') -ne $command) {
+      continue
+    }
+    foreach ($extension in $fileType.Extensions) {
+      $key = "$classes\$extension\OpenWithProgids"
+      if ($Add) {
+        [Microsoft.Win32.Registry]::SetValue($key, $progId, '')
+        [Microsoft.Win32.Registry]::SetValue("HKEY_CURRENT_USER\$capabilities\FileAssociations", $extension, $progId)
+      } elseif ($null -ne [Microsoft.Win32.Registry]::GetValue($key, $progId, $null)) {
+        Remove-ItemProperty -LiteralPath "Registry::$key" -Name $progId
+      }
+    }
+    if (-not $Add) {
+      Remove-Item -LiteralPath "Registry::$classes\$progId" -Recurse -Force
+    }
+  }
+  if (-not $Add) {
+    if ([Microsoft.Win32.Registry]::GetValue($registered, 'dbpp', '') -eq $capabilities) {
+      Remove-ItemProperty -LiteralPath "Registry::$registered" -Name 'dbpp'
+    }
+    if (Test-Path -LiteralPath "HKCU:\$capabilities") {
+      Remove-Item -LiteralPath "HKCU:\$capabilities" -Recurse -Force
+    }
+  }
+  try {
+    if (-not ('DbppNative.Shell' -as [type])) {
+      Add-Type -Namespace DbppNative -Name Shell -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("shell32.dll")]
+public static extern void SHChangeNotify(int eventId, uint flags, System.IntPtr item1, System.IntPtr item2);
+'@
+    }
+    [DbppNative.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+  } catch { Write-Warning 'Could not refresh Explorer file associations.' }
+}
+
 function Write-UninstallScript([string]$InstallDir) {
   $scriptText = @'
 param([switch]$Force)
@@ -197,6 +261,10 @@ if ($procs.Count -gt 0) {
   if (-not $Force) { throw 'db++ is currently running. Close it from the system tray first.' }
   $procs | Stop-Process -Force
 }
+function Update-DbppFileAssociations {
+  # DBPP_ASSOCIATIONS_BODY
+}
+Update-DbppFileAssociations $installDir $false
 $norm = $installDir.TrimEnd('\').ToLowerInvariant()
 $raw = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($raw) {
@@ -209,6 +277,7 @@ $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\dbpp'
 if (Test-Path -LiteralPath $regKey) { Remove-Item -LiteralPath $regKey -Force }
 Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "ping 127.0.0.1 -n 2 > nul & rmdir /s /q `"$installDir`"" -WindowStyle Hidden
 '@
+  $scriptText = $scriptText.Replace('# DBPP_ASSOCIATIONS_BODY', ${function:Update-DbppFileAssociations}.ToString())
   Set-Content -LiteralPath (Join-Path $InstallDir 'uninstall.ps1') -Value $scriptText -Encoding UTF8
 }
 
@@ -259,6 +328,7 @@ function Swap-DirectoryAtomically([string]$SourceDir, [string]$TargetDir) {
 function Uninstall-Dbpp([string]$TargetDir, [bool]$AllowForce) {
   $safeDir = Assert-InstallDirSafe $TargetDir
   Stop-RunningDbpp $AllowForce
+  Update-DbppFileAssociations $safeDir $false
   Update-UserPath $safeDir $false
   Remove-StartMenuShortcut
   Remove-UninstallEntry
@@ -369,6 +439,7 @@ function Main {
 
     $installedExe = Join-Path $safeInstallDir 'dbpp.exe'
     $versionOut = Invoke-DbppSelfCheck $installedExe
+    Update-DbppFileAssociations $safeInstallDir $true
     Write-DbppLog "Installed: $versionOut"
     Write-DbppLog "Location: $safeInstallDir"
 

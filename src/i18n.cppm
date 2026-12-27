@@ -11,7 +11,7 @@ export namespace dbpp {
 
 /// Effective UI language used for runtime formatting of non-composable/worker messages
 /// (`db.cpp`, `adbc_session.cpp`, `driver_installer.cpp`, `redis_client.cpp`).
-/// Declarative UI views use HuxerUI's localized string resources (`resources/strings/*.properties`),
+/// Declarative UI views use HuxerUI's localized string resources (`resources/{strings,strings-zh}/*.properties`),
 /// while both share the same resolved language synchronized from `SettingsModel::language`.
 enum class UiLanguage {
   En = 0,

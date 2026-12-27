@@ -433,7 +433,7 @@ View HeaderCell(std::shared_ptr<const TableContext> table, std::size_t index) {
   ).With(
       ClipChildren{},
       Background(table->colors.surface_container_highest),
-      Border{.color = GridLineColor(table->colors)}
+      Border(GridLineColor(table->colors))
   ).Key("header:" + column.id);
 }
 
@@ -487,7 +487,7 @@ View BodyCell(std::shared_ptr<const TableContext> table, CellPosition position,
       ClipChildren{},
       Semantics{.label = std::move(display.label), .selected = selected},
       Background(selected ? colors.primary_container : background),
-      Border{.color = current ? colors.primary : GridLineColor(colors), .width = current ? 2.0F : 1.0F}
+      Border(current ? colors.primary : GridLineColor(colors), current ? 2.0F : 1.0F)
   )
       .Key(CellKey(cell.id));
   if (editing) {
@@ -568,7 +568,7 @@ View BodyCell(std::shared_ptr<const TableContext> table, CellPosition position,
       .Controller(Axis::Vertical, vertical)
       .With(
           Focusable{}, focus, Background(table->colors.surface),
-          ScrollPhysics{.overscroll_enabled = false}, ScrollBar()
+          ScrollPhysics{.overscroll = OverscrollMode::Disabled}, ScrollBar()
       )
       .On<ViewEvents::FocusChanged>([table](bool focused) {
         if (focused && !table->active->has_value() && table->geometry->row_count > 0 &&

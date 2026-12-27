@@ -59,7 +59,6 @@ Indication TintedIndication(Color hover_fill, Color press_fill, Color focus_colo
               .placement = IndicationPlacement::AboveContent,
               .enter = TweenSpec{.duration = 0.08, .easing = Easing::EaseOut},
               .exit = TweenSpec{.duration = 0.14, .easing = Easing::EaseOut},
-              .foreground = {},
           },
       .hover =
           IndicationLayer{
@@ -69,7 +68,6 @@ Indication TintedIndication(Color hover_fill, Color press_fill, Color focus_colo
               .placement = IndicationPlacement::AboveContent,
               .enter = TweenSpec{.duration = 0.08, .easing = Easing::EaseOut},
               .exit = TweenSpec{.duration = 0.14, .easing = Easing::EaseOut},
-              .foreground = {},
           },
       .press =
           IndicationLayer{
@@ -79,7 +77,6 @@ Indication TintedIndication(Color hover_fill, Color press_fill, Color focus_colo
               .placement = IndicationPlacement::AboveContent,
               .enter = TweenSpec{.duration = 0.06, .easing = Easing::EaseOut},
               .exit = TweenSpec{.duration = 0.14, .easing = Easing::EaseOut},
-              .foreground = {},
           },
       .ripple = {},
   };
@@ -207,16 +204,16 @@ ThemeDefinition InstallerThemeDefinition(const InstallerPalette& palette) {
   ThemeDefinition definition = MaterialThemeDefinition(spec);
 
   ButtonStyle primary_buttons = ButtonStyle::Default();
-  primary_buttons.background = palette.primary_button_fill;
+  primary_buttons.normal.background = palette.primary_button_fill;
   primary_buttons.label_style =
       TextStyle{Font::System(spec.typography.label_large).WithWeight(FontWeight::SemiBold),
                 palette.on_primary_button};
-  primary_buttons.disabled_background = VisualFill{WithAlpha(spec.colors.on_surface, 0.10F)};
-  primary_buttons.disabled_label = WithAlpha(spec.colors.on_surface, 0.38F);
+  primary_buttons.disabled.background = VisualFill{WithAlpha(spec.colors.on_surface, 0.10F)};
+  primary_buttons.disabled.foreground = WithAlpha(spec.colors.on_surface, 0.38F);
   primary_buttons.padding = EdgeInsets::Symmetric(20.0F, 8.0F);
   primary_buttons.minimum_width = 76.0F;
   primary_buttons.minimum_height = 38.0F;
-  primary_buttons.corner_radii = CornerRadii{8.0F};
+  primary_buttons.normal.corner_radii = CornerRadii{8.0F};
   primary_buttons.indication =
       TintedIndication(Color::Rgb(255, 255, 255, 0.14F), Color::Rgb(255, 255, 255, 0.22F),
                        spec.colors.primary);
@@ -225,7 +222,7 @@ ThemeDefinition InstallerThemeDefinition(const InstallerPalette& palette) {
   ProgressBarStyle bars = ProgressBarStyle::Default();
   bars.height = 5.0F;
   bars.track_color = WithAlpha(spec.colors.outline, 0.24F);
-  bars.indicator_color = spec.colors.primary;
+  bars.indicator = spec.colors.primary;
   bars.corner_radius = 2.5F;
   definition.Set(bars);
 
@@ -236,7 +233,7 @@ ThemeDefinition InstallerThemeDefinition(const InstallerPalette& palette) {
 
   TextFieldStyle text_fields = TextFieldStyle::Default();
   text_fields.variant = TextFieldVariant::Outlined;
-  text_fields.show_label = true;
+  text_fields.label_placement = TextFieldLabelPlacement::Floating;
   text_fields.outlined.background = VisualFill{spec.colors.surface};
   text_fields.outlined.disabled_background =
       VisualFill{WithAlpha(spec.colors.surface_container_low, 0.65F)};
@@ -267,9 +264,9 @@ ThemeDefinition InstallerThemeDefinition(const InstallerPalette& palette) {
   const Color soft_shadow = Color::Rgb(0, 0, 0, dark ? 0.44F : 0.15F);
   DialogStyle dialogs = DialogStyle::Default();
   dialogs.scrim = spec.colors.scrim;
-  dialogs.background = VisualFill{spec.colors.surface_container_highest};
-  dialogs.shadow = Shadow{soft_shadow, Point{0.0F, 8.0F}, 24.0F, 0.0F};
-  dialogs.corner_radii = CornerRadii{10.0F};
+  dialogs.surface.background = VisualFill{spec.colors.surface_container_highest};
+  dialogs.surface.shadow = Shadow{soft_shadow, Point{0.0F, 8.0F}, 24.0F, 0.0F};
+  dialogs.surface.corner_radii = CornerRadii{10.0F};
   definition.Set(dialogs);
 
   return definition;
@@ -370,16 +367,14 @@ View SecondaryAction(View action, const InstallerPalette& palette) {
   const Color disabled_label = WithAlpha(theme.colors.on_surface, 0.38F);
   ThemeDefinition definition;
   definition.Set(ButtonStyle{
-      .background = VisualFill{background},
+      .normal = SurfaceStyle{.background = VisualFill{background}, .corner_radii = CornerRadii{8.0F}},
+      .disabled = SurfaceStyle{.background = VisualFill{disabled_background}, .foreground = disabled_label},
       .label_style = TextStyle{
           Font::System(theme.typography.label_large).WithWeight(FontWeight::Medium),
           theme.colors.on_surface},
-      .disabled_background = VisualFill{disabled_background},
-      .disabled_label = disabled_label,
       .padding = EdgeInsets::Symmetric(20.0F, 8.0F),
       .minimum_width = 76.0F,
       .minimum_height = 38.0F,
-      .corner_radii = CornerRadii{8.0F},
       .indication = theme.interactions.indication,
   });
   return Theme {std::move(definition),

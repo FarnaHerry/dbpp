@@ -265,7 +265,7 @@ DataTableColumn MakeRowNumberColumn(std::int64_t base_offset, std::size_t row_co
 
 [[huxerui::composable]] View CompactTableCellEditor(huxerui::View field) {
   TextFieldStyle style = UseEnvironment<TextFieldStyle>();
-  style.show_label = false;
+  style.label_placement = TextFieldLabelPlacement::Hidden;
   style.standard.minimum_height = 22.0F;
   style.outlined.minimum_height = 22.0F;
   style.text_style.font = Font::Monospace(13.0F);
@@ -579,9 +579,9 @@ void LaunchDatabaseSqlExport(
             .content_types = {"application/sql", "text/plain"},
         },
     };
-    const bool saved = co_await picker->SaveFileAsync(File(temp_path), save_opts);
+    const SaveFileResult result = co_await picker->SaveFileAsync(File(temp_path), save_opts);
     cleanup();
-    if (saved && notify) {
+    if (result.saved && notify) {
       notify(loc.Fmt(app::strings::db_export_done, std::to_string(res.tables_exported),
                      std::to_string(res.rows_written)));
     }

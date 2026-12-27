@@ -84,14 +84,13 @@ using namespace dbpp::ui;
         return [] {};
       },
       std::pair{default_page_size, default_redis_view_mode});
-  const ResolvedTheme resolved = ResolveTheme(theme_config, system_dark);
-  const ThemeSpec& spec = resolved.spec;
-  const SemanticColors& semantic = resolved.semantic;
+  const ThemeSpec& spec = UseTheme();
+  const SemanticColors& semantic = UseEnvironment<SemanticColors>();
 
   auto last_toast_id = UseState(std::make_shared<std::optional<LayerId>>());
   const NotifyFn notify = MakeNotify(toast, last_toast_id.Get());
 
-  Lifecycle([app, workspace, tasks, notify] {
+  Lifecycle([app, workspace, tasks, notify, app_tasks = tray_runtime->tasks] {
     auto active = std::make_shared<std::atomic<bool>>(true);
     tasks.Launch([active, app, workspace, tasks, notify]() -> Task<void> {
       while (active->load(std::memory_order_acquire)) {
@@ -102,17 +101,19 @@ using namespace dbpp::ui;
         ScheduleSessionHealthCheck(app, workspace, tasks, notify);
       }
     });
-    return [active, app, tasks] {
+    return [active, app, app_tasks] {
       active->store(false, std::memory_order_release);
-      CloseAllSessions(app, tasks);
+      // A lightweight window retires before the application. At full shutdown
+      // Post discards the callback and the last session owner releases its handles.
+      app_tasks.Post([app, app_tasks] { CloseAllSessions(app, app_tasks); });
     };
   });
 
   // 关闭策略：托盘可用时关闭=隐藏（轻量模式=销毁窗口省内存）；托盘不可用时
   // 弹确认对话框退出，避免窗口一关应用就消失且没有入口唤回。
   auto close_dialog_open = UseState(false);
-  window.OnCloseRequest(
-      [tray_runtime, settings_model, dialogs, close_dialog_open, system_dark]() -> bool {
+    window.OnCloseRequest(
+      [tray_runtime, settings_model, dialogs, close_dialog_open]() -> bool {
         if (tray_runtime->exit_requested) {
           return true;
         }
@@ -131,13 +132,8 @@ using namespace dbpp::ui;
           return true;
         }
         close_dialog_open = true;
-        const AppThemeConfig current_theme = settings_model->ThemeConfig();
-        const LanguageMode current_language = settings_model->language.Get();
-        dialogs.Show([tray_runtime, close_dialog_open, current_theme, current_language,
-                      system_dark](DialogContext dialog) {
-          return WithDialogTheme(
-              current_theme, current_language, system_dark,
-              CloseConfirmDialog(dialog, tray_runtime, close_dialog_open));
+        dialogs.Show([tray_runtime, close_dialog_open](DialogContext dialog) {
+          return CloseConfirmDialog(dialog, tray_runtime, close_dialog_open);
         });
         return true;
       });
@@ -146,9 +142,26 @@ using namespace dbpp::ui;
   // `DBPP_DRIVER=/path/to/libadbc_driver_x.so DBPP_OPEN=uri dbpp`.
   // Also register the tray handler so secondary single-instance launches
   // can activate this window and forward additional open requests.
-  Lifecycle([tray_runtime, app, workspace, tasks, notify] {
-    const auto dispatch_open = [app, workspace, tasks, notify](InstanceOpenRequest req) {
+  Lifecycle([tray_runtime, app, workspace, tasks, notify, loc] {
+    const auto dispatch_open = [app, workspace, tasks, notify, loc](InstanceOpenRequest req) {
       if (req.uri.empty()) {
+        return;
+      }
+      if (req.IsSqlScript()) {
+        // External scripts always start in a new, disconnected editor.
+        tasks.Launch([app, workspace, notify, loc, path = std::move(req.uri)]() -> Task<void> {
+          try {
+            const File file = path.starts_with("file://") ? File(Uri(path)) : File(path);
+            auto contents = co_await file.ReadStringAsync();
+            if (contents.Succeeded() && !contents.Value().contains('\0')) {
+              (void)OpenSqlTab(app, workspace, 0, std::move(contents.Value()), file.Name());
+              co_return;
+            }
+          } catch (const std::invalid_argument&) {
+            // Invalid local paths are reported like other read failures.
+          }
+          notify(loc.Fmt(app::strings::toast_sql_open_failed, path));
+        });
         return;
       }
       ConnectionRequest request{
@@ -189,8 +202,7 @@ using namespace dbpp::ui;
         .notify = notify,
     };
     dialogs.Show([context](DialogContext dialog) {
-      return WithDialogTheme(context.theme_config, context.language_mode, context.system_dark,
-                             AdbcManagerDialog(dialog, context));
+      return AdbcManagerDialog(dialog, context);
     });
   };
 
@@ -214,8 +226,7 @@ using namespace dbpp::ui;
         .open_manager = open_manager,
     };
     dialogs.Show([context](DialogContext dialog) {
-      return WithDialogTheme(context.theme_config, context.language_mode, context.system_dark,
-                             ConnectDialog(dialog, context));
+      return ConnectDialog(dialog, context);
     });
   };
 
@@ -240,8 +251,7 @@ using namespace dbpp::ui;
     OpenConnection(app, workspace, tasks, std::move(request), notify);
   };
 
-  const auto request_close_tabs = [dialogs, app, workspace, theme_config, language_mode,
-                                   system_dark](std::vector<std::uint64_t> ids) {
+  const auto request_close_tabs = [dialogs, app, workspace](std::vector<std::uint64_t> ids) {
     if (ids.empty()) {
       return;
     }
@@ -260,10 +270,8 @@ using namespace dbpp::ui;
       CloseWorkspaceTabs(app, workspace, ids);
       return;
     }
-    dialogs.Show([app, workspace, ids = std::move(ids), draft_count, theme_config, language_mode,
-                  system_dark](DialogContext dialog) {
-      return WithDialogTheme(theme_config, language_mode, system_dark,
-                             ConfirmCloseTabsDialog(dialog, app, workspace, ids, draft_count));
+    dialogs.Show([app, workspace, ids = std::move(ids), draft_count](DialogContext dialog) {
+      return ConfirmCloseTabsDialog(dialog, app, workspace, ids, draft_count);
     });
   };
 
@@ -274,17 +282,15 @@ using namespace dbpp::ui;
       active_tab != nullptr && active_tab->kind == WorkspaceTabKind::Settings;
 
   // 标题栏右上角的齿轮负责打开/激活工作区中的「设置」标签页。
-  View gear_button = Image(app::images::settings)
-                         .Fit(ImageFit::Contain)
-                         .Tint(settings_tab_active ? spec.colors.primary : spec.colors.on_surface)
-                         .With(Padding{EdgeInsets::Symmetric(6.0F, 6.0F)},
-                               CornerRadius{6.0F})
-                         .OnClick([app, workspace] {
-                           (void)OpenSettingsTab(app, workspace);
-                         });
+  View gear_button = CompactIconButton(
+      app::images::settings,
+      [app, workspace] { (void)OpenSettingsTab(app, workspace); },
+      true, app::strings::settings_title, ButtonTone::Subtle, 28.0F, 16.0F,
+      settings_tab_active ? spec.colors.primary : spec.colors.on_surface);
   if (settings_tab_active) {
     gear_button = std::move(gear_button)
-                      .With(Background{VisualFill{spec.colors.primary_container}},
+                      .With(CornerRadius{6.0F},
+                            Background{VisualFill{spec.colors.primary_container}},
                             Border{WithAlpha(spec.colors.primary, 0.45F), 1.0F});
   }
 
@@ -410,19 +416,13 @@ using namespace dbpp::ui;
     }
 
     View all_tabs_button =
-        TintedIcon(app::images::chevron_down, spec.colors.on_surface_variant, 14.0F)
-            .With(Padding{EdgeInsets::Symmetric(7.0F, 6.0F)}, CornerRadius{6.0F},
-                  Background{VisualFill{spec.colors.surface_container}},
-                  Border{semantic.border_subtle, 1.0F}, all_tabs_anchor)
-            .OnClick([all_tabs_popup, all_tabs_anchor, app, workspace, request_close_tabs,
-                      theme_config, language_mode, system_dark] {
+        CompactIconButton(
+            app::images::chevron_down,
+            [all_tabs_popup, all_tabs_anchor, app, workspace, request_close_tabs] {
               all_tabs_popup.Show(
                   all_tabs_anchor,
-                  [app, workspace, request_close_tabs, theme_config, language_mode,
-                   system_dark](PopupContext popup) {
-                    return WithDialogTheme(
-                        theme_config, language_mode, system_dark,
-                        AllTabsPopup(popup, app, workspace, request_close_tabs));
+                  [app, workspace, request_close_tabs](PopupContext popup) {
+                    return AllTabsPopup(popup, app, workspace, request_close_tabs);
                   },
                   PopupOptions{
                       .placement = {.side = AnchorSide::Below, .alignment = AnchorAlignment::End},
@@ -435,7 +435,10 @@ using namespace dbpp::ui;
                       .retain_anchor_focus = false,
                       .on_dismiss_request = {},
                   });
-            });
+            },
+            true, app::strings::tabs_list_tooltip, ButtonTone::Default, 26.0F, 14.0F,
+            spec.colors.on_surface_variant)
+            .With(all_tabs_anchor);
 
     View tab_strip =
         Row{
@@ -450,7 +453,8 @@ using namespace dbpp::ui;
                   return false;
                 })
                 .With(Grow(1.0F), Frame{.height = 30.0F}),
-            TitleBarButton("＋", open_new_query),
+            CompactIconButton(app::images::add, open_new_query, true,
+                              app::strings::nav_new_query, ButtonTone::Subtle, 26.0F, 14.0F),
             std::move(all_tabs_button),
         }
             .With(Padding{EdgeInsets::Symmetric(6.0F, 3.0F)}, Spacing{4.0F},
@@ -565,7 +569,7 @@ using namespace dbpp::ui;
   }.With(Grow(1.0F), CrossAlign{CrossAxisAlignment::Stretch},
          Background{VisualFill{spec.colors.background}});
 
-  return Theme(AppThemeDefinition(resolved), std::move(shell));
+  return shell;
 }
 
 [[huxerui::composable]] View AppShell() {
@@ -576,7 +580,10 @@ using namespace dbpp::ui;
       resources ? resources->Configuration().locale : Locale::Default();
   const Locale effective = EffectiveLocale(mode, platform_locale);
   SetActiveUiLanguage(ResolveUiLanguage(mode, effective.LanguageTag()));
-  return ProvideEnvironment(effective, AppContent());
+  const bool system_dark = UseSystemThemeBrightness() == ThemeBrightness::Dark;
+  const AppThemeConfig theme_config = settings ? settings->ThemeConfig() : AppThemeConfig{};
+  const ResolvedTheme resolved = ResolveTheme(theme_config, system_dark);
+  return Theme(AppThemeDefinition(resolved), ProvideEnvironment(effective, AppContent()));
 }
 
 } // namespace dbpp

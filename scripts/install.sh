@@ -33,7 +33,7 @@ Options:
   --bin-dir <dir>        Override symlink directory (default: ~/.local/bin)
   --download-base <url>  Override release download base URL (mirror or file://)
   --repo <owner/name>    GitHub repository (default: FarnaHerry/dbpp)
-  --no-desktop           Skip Linux .desktop and icon installation
+  --no-desktop           Skip Linux desktop, MIME and icon installation
   --require-checksum     Fail if SHA256SUMS.txt is unavailable
   --skip-checksum        Skip SHA-256 checksum verification
   --uninstall            Uninstall db++ (preserves user data and ADBC drivers)
@@ -188,6 +188,9 @@ guard_linux_install_dir() {
 
 refresh_linux_desktop_caches() {
   local xdg_data="$1"
+  if [[ -d "${xdg_data}/mime/packages" ]] && command -v update-mime-database >/dev/null 2>&1; then
+    update-mime-database "${xdg_data}/mime" || warn "Could not refresh the MIME database."
+  fi
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${xdg_data}/applications" >/dev/null 2>&1 || true
   command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -f -t "${xdg_data}/icons/hicolor" >/dev/null 2>&1 || true
 }
@@ -198,16 +201,15 @@ install_linux_desktop() {
   local apps_dir="${xdg_data}/applications"
   local icons_dir="${xdg_data}/icons/hicolor/256x256/apps"
   local desktop_src="${install_dir}/share/applications/dbpp.desktop"
+  local mime_src="${install_dir}/share/mime/packages/dbpp-sqlite.xml"
   local icon_src="${install_dir}/share/icons/hicolor/256x256/apps/dbpp.png"
 
   mkdir -p "$apps_dir"
   if [[ -f "$desktop_src" ]]; then
-    awk -v bin="$bin_dir" '{
-      if ($0 ~ /^Exec=dbpp([[:space:]]|$)/) {
-        sub(/^Exec=dbpp/, "Exec=" bin "/dbpp")
-      }
-      print
-    }' "$desktop_src" > "${apps_dir}/dbpp.desktop"
+    awk -v bin="$bin_dir" '
+      /^Exec=dbpp %f$/ { print "Exec=\"" bin "/dbpp\" %f"; next }
+      { print }
+    ' "$desktop_src" > "${apps_dir}/dbpp.desktop"
   else
     cat > "${apps_dir}/dbpp.desktop" <<EOF
 [Desktop Entry]
@@ -215,13 +217,18 @@ Type=Application
 Name=db++
 GenericName=Database Manager
 Comment=ADBC 数据管理器
-Exec=${bin_dir}/dbpp %f
+Exec="${bin_dir}/dbpp" %f
+MimeType=application/vnd.sqlite3;application/x-sqlite3;application/sql;text/x-sql;
 Icon=dbpp
 StartupWMClass=dbpp
 Terminal=false
 Categories=Development;Database;
 Keywords=dbpp;database;sql;sqlite;redis;adbc;
 EOF
+  fi
+  if [[ -f "$mime_src" ]]; then
+    mkdir -p "${xdg_data}/mime/packages"
+    cp -f "$mime_src" "${xdg_data}/mime/packages/dbpp-sqlite.xml"
   fi
   if [[ -f "$icon_src" ]]; then
     mkdir -p "$icons_dir"
@@ -376,7 +383,9 @@ uninstall_dbpp() {
     fi
     [[ -d "$install_dir" ]] && rm -rf "$install_dir" && log "Removed ${install_dir}"
     local xdg_data="${XDG_DATA_HOME:-$HOME/.local/share}"
-    rm -f "${xdg_data}/applications/dbpp.desktop" "${xdg_data}/icons/hicolor/256x256/apps/dbpp.png"
+    rm -f "${xdg_data}/applications/dbpp.desktop" "${xdg_data}/icons/hicolor/256x256/apps/dbpp.png" \
+      "${xdg_data}/mime/packages/dbpp-sqlite.xml" \
+      "${xdg_data}/mime/packages/dbpp-defaults.xml" "${xdg_data}/applications/dbpp-defaults.desktop"
     refresh_linux_desktop_caches "$xdg_data"
     log "Uninstalled db++. User data (${xdg_data}/dbpp/dbpp.sqlite3) and ADBC drivers were preserved."
   else

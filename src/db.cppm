@@ -175,7 +175,7 @@ void SelectObject(const huxerui::State<AppModel>& app,
                   std::string object, std::string db_schema, bool is_view, NotifyFn notify);
 std::uint64_t OpenSqlTab(const huxerui::State<AppModel>& app,
                          const huxerui::State<WorkspaceModel>& workspace,
-                         std::uint64_t session_id, std::string initial_sql = {},
+                         std::uint64_t session_id, std::optional<std::string> initial_sql = std::nullopt,
                          std::string custom_title = {}, std::string initial_database = {});
 std::uint64_t OpenTableDesignTab(const huxerui::State<AppModel>& app,
                                  const huxerui::State<WorkspaceModel>& workspace,

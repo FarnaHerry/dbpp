@@ -13,7 +13,7 @@ module;
 #endif
 
 #ifndef DBPP_VERSION
-#define DBPP_VERSION "0.4.12"
+#define DBPP_VERSION "0.4.13"
 #endif
 
 #include <cstdlib>

@@ -11,6 +11,7 @@ import dbpp.adbc;
 import dbpp.driver_installer;
 import dbpp.db;
 import dbpp.config_db;
+import dbpp.instance;
 import dbpp.cli;
 
 #include "ui/theme_palette.h"
@@ -216,10 +217,105 @@ std::vector<std::uint8_t> BuildTarGz(
   return WrapGzipStored(tar);
 }
 
+void TestFileAssociations(const fs::path& dir) {
+  dbpp::FileAssociations prefs;
+  prefs.selected = {true, false, false, true, true};
+  prefs.previous[0] = R"(Previous "App" \ db)";
+  prefs.previous[3] = "org.example.sqlite";
+  prefs.previous[4] = "Text Editor";
+  Expect(dbpp::DecodeFileAssociations(dbpp::EncodeFileAssociations(prefs)) == prefs,
+         "Extension selections and restore targets must round-trip");
+  const auto old = dbpp::DecodeFileAssociations(R"(.db 1 "old" .sqlite3 1 "other")");
+  Expect(old.selected == dbpp::ExtensionSelection{true, false, false, true, false} &&
+             old.previous[4].empty(), "Existing preferences must not opt in to .sql");
+  Expect(dbpp::DecodeFileAssociations(".unknown 1 \"unknown\"") == dbpp::FileAssociations{},
+         "Unknown suffixes must not activate any file associations");
+  const auto path = (dir / "association-settings.sqlite3").string();
+  dbpp::TraySettings settings;
+  settings.file_associations = prefs;
+  Expect(dbpp::SaveTraySettings(path, settings) && dbpp::LoadTraySettings(path) == settings &&
+             dbpp::ConfigDbService::ReadStartupSettingsSync(path) == settings,
+         "Both settings readers must preserve association preferences");
+
+#if defined(__linux__)
+  const auto data = fs::absolute(dir / "desktop data");
+  const auto config = fs::absolute(dir / "desktop config");
+  fs::create_directories(config);
+  ScopedEnvGuard xdg_data("XDG_DATA_HOME", data.string());
+  ScopedEnvGuard xdg_config("XDG_CONFIG_HOME", config.string());
+  const auto xml = data / "mime/packages/dbpp-defaults.xml";
+  const auto desktop = data / "applications/dbpp-defaults.desktop";
+  const std::string original = "[Default Applications]\napplication/vnd.sqlite3=other.desktop;\n"
+                               "application/sql=editor.desktop;\n";
+  WriteTextFile(config / "mimeapps.list", original);
+  {
+    ScopedEnvGuard no_tools("PATH", dir.string());
+    const auto failed = dbpp::ApplyFileAssociations({}, prefs.selected);
+    Expect(failed.status == dbpp::AssociationStatus::Failed &&
+               !fs::exists(xml) && !fs::exists(desktop),
+           "Missing desktop tools must not leave half-applied associations");
+  }
+  if (!fs::exists("/usr/bin/update-mime-database") ||
+      !fs::exists("/usr/bin/update-desktop-database")) {
+    return;
+  }
+  const auto result = dbpp::ApplyFileAssociations({}, prefs.selected);
+  Expect(result.status == dbpp::AssociationStatus::Applied &&
+             dbpp::QueryFileAssociations({}).settings.selected == prefs.selected,
+         "Only selected extensions should have active desktop rules");
+  const auto globs = ReadBinaryFile(data / "mime/globs2");
+  Expect(globs.contains(":*.db\n") && globs.contains(":*.sqlite3\n") &&
+             !globs.contains(":*.db3\n") && !globs.contains(":*.sqlite\n"),
+         "Selecting .db and .sqlite3 must not affect .db3 or .sqlite");
+  Expect(ReadBinaryFile(data / "applications/mimeinfo.cache")
+             .contains("application/x-dbpp-sqlite-db=dbpp-defaults.desktop;"),
+         "Desktop must advertise db++ for selected file types");
+  Expect(globs.contains("application/x-dbpp-sql:*.sql\n") &&
+             ReadBinaryFile(xml).contains(R"(<sub-class-of type="application/sql"/>)") &&
+             ReadBinaryFile(desktop).contains("application/x-dbpp-sql;"),
+         "SQL scripts must use a dedicated subtype of application/sql");
+  const auto databases = dbpp::ApplyFileAssociations(result.settings, old.selected);
+  Expect(databases.status == dbpp::AssociationStatus::Applied &&
+             dbpp::QueryFileAssociations({}).settings.selected == old.selected &&
+             !ReadBinaryFile(xml).contains("*.sql\"") &&
+             ReadBinaryFile(config / "mimeapps.list") == original,
+         "Clearing .sql alone must restore the editor without removing SQLite associations");
+  const auto cleared = dbpp::ApplyFileAssociations(databases.settings, {});
+  Expect(cleared.status == dbpp::AssociationStatus::Applied &&
+             !fs::exists(xml) && !fs::exists(desktop) &&
+             ReadBinaryFile(config / "mimeapps.list") == original,
+         "Clearing associations must remove overrides and preserve the original default");
+#endif
+}
+
 void TestDispatchRules() {
   Expect(!dbpp::ShouldDispatchCli({}), "Empty args must launch GUI");
-  Expect(!dbpp::ShouldDispatchCli({"/tmp/demo.sqlite"}),
-         "Single file path arg must launch GUI for .desktop compatibility");
+  ScopedEnvGuard open_guard("DBPP_OPEN", "");
+  ScopedEnvGuard driver_guard("DBPP_DRIVER", "");
+  for (const auto* suffix : {".db", ".db3", ".sqlite", ".sqlite3"}) {
+    std::string program = "dbpp";
+    std::string path = std::string("/tmp/测试 data 50%") + suffix;
+    char* argv[] = {program.data(), path.data(), nullptr};
+    Expect(!dbpp::TryRunCli(2, argv), "Associated file must launch GUI");
+    const auto request = dbpp::TakeEnvOpenRequest();
+    Expect(request && !request->IsSqlScript() && request->uri == path && request->driver_path.empty() &&
+               dbpp::InferDriverForUri(request->uri) == dbpp::DefaultSqliteDriverPath(),
+           "Associated file path must reach SQLite intact");
+    Expect(!dbpp::TakeEnvOpenRequest(), "Startup path must only be consumed once");
+  }
+  for (std::string path : {"sample file.sql", "sample.SQL", "demo.SqL"}) {
+    std::string program = "dbpp";
+    char* argv[] = {program.data(), path.data(), nullptr};
+    Expect(!dbpp::TryRunCli(2, argv), "SQL script must launch GUI");
+    const auto req = dbpp::TakeEnvOpenRequest();
+    Expect(req && req->IsSqlScript() && req->uri == huxerui::File(path).Path() &&
+               !dbpp::TakeEnvOpenRequest(),
+           "Scripts must be resolved before forwarding to another instance");
+  }
+  Expect(dbpp::InstanceOpenRequest{"file:///tmp/test.sql", {}}.IsSqlScript() &&
+             !dbpp::InstanceOpenRequest{"postgresql://localhost/test.sql", {}}.IsSqlScript() &&
+             !dbpp::InstanceOpenRequest{"script.sql.db", {}}.IsSqlScript(),
+         "Only local SQL files should bypass the database connection flow");
   Expect(!dbpp::ShouldDispatchCli({"gui"}), "gui subcommand launches GUI");
   Expect(!dbpp::ShouldDispatchCli({"open", "/tmp/demo.sqlite"}),
          "open subcommand launches GUI");
@@ -485,6 +581,7 @@ std::vector<std::uint8_t> BuildTarGz(
 
 int main() {
   ScopedTempDir temp;
+  TestFileAssociations(temp.path);
   TestDispatchRules();
   TestVersionHelpDoctor(temp.path);
   TestProfilesLifecycle(temp.path);

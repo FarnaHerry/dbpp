@@ -625,7 +625,6 @@ Indication TintedIndication(Color hover_fill, Color press_fill, Color focus_bord
               .placement = IndicationPlacement::AboveContent,
               .enter = TweenSpec{.duration = 0.08, .easing = Easing::EaseOut},
               .exit = TweenSpec{.duration = 0.14, .easing = Easing::EaseOut},
-              .foreground = {},
           },
       .hover =
           IndicationLayer{
@@ -635,7 +634,6 @@ Indication TintedIndication(Color hover_fill, Color press_fill, Color focus_bord
               .placement = IndicationPlacement::AboveContent,
               .enter = TweenSpec{.duration = 0.08, .easing = Easing::EaseOut},
               .exit = TweenSpec{.duration = 0.14, .easing = Easing::EaseOut},
-              .foreground = {},
           },
       .press =
           IndicationLayer{
@@ -645,7 +643,6 @@ Indication TintedIndication(Color hover_fill, Color press_fill, Color focus_bord
               .placement = IndicationPlacement::AboveContent,
               .enter = TweenSpec{.duration = 0.06, .easing = Easing::EaseOut},
               .exit = TweenSpec{.duration = 0.14, .easing = Easing::EaseOut},
-              .foreground = {},
           },
       .ripple = {},
   };
@@ -660,19 +657,19 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
   definition.Set(semantic);
 
   ButtonStyle buttons = ButtonStyle::Default();
-  buttons.background = VisualFill{spec.colors.surface};
+  buttons.normal.background = VisualFill{spec.colors.surface};
   buttons.label_style = TextStyle{Font::System(font_size::kBody), spec.colors.on_surface};
-  buttons.disabled_background = VisualFill{WithAlpha(spec.colors.on_surface, 0.06F)};
-  buttons.disabled_label = WithAlpha(spec.colors.on_surface, 0.38F);
+  buttons.disabled.background = VisualFill{WithAlpha(spec.colors.on_surface, 0.06F)};
+  buttons.disabled.foreground = WithAlpha(spec.colors.on_surface, 0.38F);
   buttons.padding = EdgeInsets::Symmetric(12.0F, 6.0F);
   buttons.minimum_height = 30.0F;
-  buttons.corner_radii = CornerRadii{6.0F};
+  buttons.normal.corner_radii = CornerRadii{6.0F};
   buttons.indication = spec.interactions.indication;
   definition.Set(buttons);
 
   IconButtonStyle icon_buttons = IconButtonStyle::Default();
-  icon_buttons.foreground = spec.colors.on_surface;
-  icon_buttons.disabled_foreground = WithAlpha(spec.colors.on_surface, 0.38F);
+  icon_buttons.normal.foreground = spec.colors.on_surface;
+  icon_buttons.disabled.foreground = WithAlpha(spec.colors.on_surface, 0.38F);
   icon_buttons.indication = spec.interactions.indication;
   definition.Set(icon_buttons);
 
@@ -692,15 +689,15 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
   definition.Set(segments);
 
   ChipStyle chips = ChipStyle::Default();
-  chips.background = VisualFill{spec.colors.surface_container};
-  chips.selected_background = VisualFill{spec.colors.primary_container};
+  chips.normal.background = VisualFill{spec.colors.surface_container};
+  chips.selected.background = VisualFill{spec.colors.primary_container};
   chips.label_style = TextStyle{Font::System(font_size::kChip), spec.colors.on_surface};
-  chips.selected_label = spec.colors.on_primary_container;
-  chips.border = Border{semantic.border_subtle, 1.0F};
-  chips.selected_border = Border{WithAlpha(spec.colors.primary, 0.50F), 1.0F};
+  chips.selected.foreground = spec.colors.on_primary_container;
+  chips.normal.border = Border{semantic.border_subtle, 1.0F};
+  chips.selected.border = Border{WithAlpha(spec.colors.primary, 0.50F), 1.0F};
   chips.padding = EdgeInsets::Symmetric(10.0F, 4.0F);
   chips.minimum_height = 24.0F;
-  chips.corner_radii = CornerRadii{12.0F};
+  chips.normal.corner_radii = CornerRadii{12.0F};
   chips.indication = spec.interactions.indication;
   definition.Set(chips);
 
@@ -715,7 +712,7 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
 
   ProgressBarStyle bars = ProgressBarStyle::Default();
   bars.track_color = WithAlpha(spec.colors.outline, 0.22F);
-  bars.indicator_color = spec.colors.primary;
+  bars.indicator = spec.colors.primary;
   bars.corner_radius = 2.0F;
   definition.Set(bars);
 
@@ -733,7 +730,7 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
 
   TextFieldStyle text_fields = TextFieldStyle::Default();
   text_fields.variant = TextFieldVariant::Outlined;
-  text_fields.show_label = true;
+  text_fields.label_placement = TextFieldLabelPlacement::Floating;
   text_fields.outlined.background = VisualFill{spec.colors.surface};
   text_fields.outlined.disabled_background =
       VisualFill{WithAlpha(spec.colors.surface_container_low, 0.65F)};
@@ -780,8 +777,8 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
 
   DialogStyle dialogs = DialogStyle::Default();
   dialogs.scrim = spec.colors.scrim;
-  dialogs.background = VisualFill{spec.colors.surface_container_highest};
-  dialogs.shadow = Shadow{soft_shadow, Point{0.0F, 8.0F}, 24.0F, 0.0F};
+  dialogs.surface.background = VisualFill{spec.colors.surface_container_highest};
+  dialogs.surface.shadow = Shadow{soft_shadow, Point{0.0F, 8.0F}, 24.0F, 0.0F};
   dialogs.title_style =
       TextStyle{Font::System(font_size::kTitle).WithWeight(FontWeight::Bold), spec.colors.on_surface};
   dialogs.message_style = TextStyle{Font::System(font_size::kBody), spec.colors.on_surface};
@@ -795,11 +792,11 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
       TextStyle{Font::System(font_size::kBody), spec.colors.on_surface};
   dialogs.negative_action_indication = spec.interactions.indication;
   dialogs.action_separator_color = semantic.border_subtle;
-  dialogs.corner_radii = CornerRadii{10.0F};
+  dialogs.surface.corner_radii = CornerRadii{10.0F};
   definition.Set(dialogs);
 
   MenuStyle menus = MenuStyle::Default();
-  menus.background = VisualFill{spec.colors.surface_container_high};
+  menus.surface.background = VisualFill{spec.colors.surface_container_high};
   menus.foreground = spec.colors.on_surface;
   menus.icon_tint = spec.colors.on_surface_variant;
   menus.item_indication = spec.interactions.indication;
@@ -807,8 +804,8 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
   menus.separator_mode = MenuSeparatorMode::BetweenSections;
   menus.item_padding = EdgeInsets::Symmetric(12.0F, 6.0F);
   menus.minimum_item_height = 30.0F;
-  menus.shadow = Shadow{soft_shadow, Point{0.0F, 4.0F}, 16.0F, 0.0F};
-  menus.corner_radii = CornerRadii{8.0F};
+  menus.surface.shadow = Shadow{soft_shadow, Point{0.0F, 4.0F}, 16.0F, 0.0F};
+  menus.surface.corner_radii = CornerRadii{8.0F};
   definition.Set(menus);
 
   DividerStyle dividers = DividerStyle::Default();
@@ -817,11 +814,11 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
   definition.Set(dividers);
 
   ToastStyle toasts = ToastStyle::Default();
-  toasts.background = VisualFill{spec.colors.inverse_surface};
+  toasts.surface.background = VisualFill{spec.colors.inverse_surface};
   toasts.text_style = TextStyle{Font::System(font_size::kChip), spec.colors.inverse_on_surface};
   toasts.padding = EdgeInsets::Symmetric(14.0F, 10.0F);
-  toasts.shadow = Shadow{soft_shadow, Point{0.0F, 4.0F}, 14.0F, 0.0F};
-  toasts.corner_radii = CornerRadii{8.0F};
+  toasts.surface.shadow = Shadow{soft_shadow, Point{0.0F, 4.0F}, 14.0F, 0.0F};
+  toasts.surface.corner_radii = CornerRadii{8.0F};
   toasts.maximum_width = 560.0F;
   definition.Set(toasts);
 
@@ -829,6 +826,12 @@ ThemeDefinition AppThemeDefinition(const ResolvedTheme& resolved) {
 }
 
 ThemeDefinition OverrideButtonStyle(ButtonStyle style) {
+  ThemeDefinition definition;
+  definition.Set(std::move(style));
+  return definition;
+}
+
+ThemeDefinition OverrideIconButtonStyle(IconButtonStyle style) {
   ThemeDefinition definition;
   definition.Set(std::move(style));
   return definition;

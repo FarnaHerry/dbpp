@@ -806,7 +806,7 @@ StringResource ObjectKindResource(const DbObject& object) {
   };
 
   TextFieldStyle style = UseEnvironment<TextFieldStyle>();
-  style.show_label = false;
+  style.label_placement = TextFieldLabelPlacement::Hidden;
   style.outlined.minimum_height = 24.0F;
   style.outlined.corner_radii = CornerRadii{5.0F};
   style.text_style.font = Font::Monospace(font_size::kCaption).WithWeight(FontWeight::Medium);

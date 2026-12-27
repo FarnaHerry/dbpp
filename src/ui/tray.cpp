@@ -32,6 +32,7 @@ import dbpp.instance;
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace dbpp {
@@ -264,10 +265,10 @@ void TrayRuntime::HideTray() {
 
 void TrayRuntime::SetOpenRequestHandler(std::function<void(InstanceOpenRequest)> handler) {
   open_request_handler = std::move(handler);
-  if (open_request_handler && pending_open_request.has_value()) {
-    InstanceOpenRequest queued = std::move(*pending_open_request);
-    pending_open_request.reset();
-    open_request_handler(std::move(queued));
+  if (open_request_handler) {
+    for (auto& request : std::exchange(pending_open_requests, {})) {
+      open_request_handler(std::move(request));
+    }
   }
 }
 
@@ -279,7 +280,7 @@ void TrayRuntime::DeliverOpenRequest(InstanceOpenRequest request) {
   if (open_request_handler) {
     open_request_handler(std::move(request));
   } else {
-    pending_open_request = std::move(request);
+    pending_open_requests.push_back(std::move(request));
   }
 }
 
@@ -301,6 +302,7 @@ void InstallTrayRuntime(ApplicationContext& context) {
   const std::string db_path = data_directory.Child("dbpp.sqlite3").Path();
   settings->path = db_path;
   const TraySettings startup = ConfigDbService::ReadStartupSettingsSync(db_path);
+  settings->file_associations = startup.file_associations;
   settings->tray_enabled = startup.tray_enabled;
   settings->lightweight = startup.lightweight;
   settings->theme_mode = startup.theme_mode;
@@ -348,6 +350,30 @@ void InstallTrayRuntime(ApplicationContext& context) {
   runtime->tasks = tasks;
 
   runtime->tray.OnActivate([runtime] { runtime->ShowWindow(); });
+
+  // Finder delivers documents as native file activations, including on cold
+  // start. Queue the entire selection until the window installs its handler.
+  const auto open_files = [runtime](const ApplicationActivation& activation) {
+    const auto* files = std::get_if<FileActivation>(&activation);
+    if (!files || runtime->exit_requested) {
+      return;
+    }
+    if (runtime->window_generation != 0) {
+      runtime->ShowWindow();
+    }
+    for (const auto& reference : files->files) {
+      if (const auto file = reference.AsFile()) {
+        runtime->DeliverOpenRequest({.uri = file->Path(), .driver_path = {}});
+      }
+    }
+  };
+  // Windows and Linux also expose argv as a startup activation. The CLI
+  // already forwarded that path through DBPP_OPEN, including any driver.
+  const auto& activation = runtime->application->StartupActivation();
+  if (activation && !PeekEnvOpenRequest()) {
+    open_files(*activation);
+  }
+  context.OnActivation(open_files);
 
   // Hooks run before the event loop can create native windows, so the main
   // window opens from a task. Open/migrate the Lib-SQLite config database first

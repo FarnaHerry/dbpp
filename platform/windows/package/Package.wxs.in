@@ -41,8 +41,49 @@
                      Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
+    <!-- Offer db++ in Open With without replacing the user's default handler. -->
+    <Component Id="SQLiteFileAssociations" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="dbpp"
+                     Type="string" Value="Software\dev.farna.dbpp\Capabilities" />
+      <RegistryKey Root="HKLM" Key="Software\dev.farna.dbpp\Capabilities">
+        <RegistryValue Name="ApplicationName" Type="string" Value="db++" />
+        <RegistryValue Name="ApplicationDescription" Type="string" Value="db++ SQLite Database Manager" />
+        <RegistryValue Name="ApplicationIcon" Type="string" Value="&quot;[INSTALLFOLDER]dbpp.exe&quot;,0" />
+        <RegistryKey Key="FileAssociations">
+          <RegistryValue Name=".db" Type="string" Value="dbpp.SQLite3" />
+          <RegistryValue Name=".db3" Type="string" Value="dbpp.SQLite3" />
+          <RegistryValue Name=".sqlite" Type="string" Value="dbpp.SQLite3" />
+          <RegistryValue Name=".sqlite3" Type="string" Value="dbpp.SQLite3" />
+          <RegistryValue Name=".sql" Type="string" Value="dbpp.SQLScript" />
+        </RegistryKey>
+      </RegistryKey>
+      <RegistryKey Root="HKLM" Key="Software\Classes\dbpp.SQLite3">
+        <RegistryValue Type="string" Value="SQLite 3 Database" KeyPath="yes" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]dbpp.exe&quot;,0" />
+        <RegistryValue Key="shell\open\command" Type="string"
+                       Value="&quot;[INSTALLFOLDER]dbpp.exe&quot; &quot;%1&quot;" />
+      </RegistryKey>
+      <RegistryKey Root="HKLM" Key="Software\Classes\dbpp.SQLScript">
+        <RegistryValue Type="string" Value="SQL Script" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]dbpp.exe&quot;,0" />
+        <RegistryValue Key="shell\open\command" Type="string"
+                       Value="&quot;[INSTALLFOLDER]dbpp.exe&quot; &quot;%1&quot;" />
+      </RegistryKey>
+      <RegistryValue Root="HKLM" Key="Software\Classes\.db\OpenWithProgids"
+                     Name="dbpp.SQLite3" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.db3\OpenWithProgids"
+                     Name="dbpp.SQLite3" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.sqlite\OpenWithProgids"
+                     Name="dbpp.SQLite3" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.sqlite3\OpenWithProgids"
+                     Name="dbpp.SQLite3" Type="string" Value="" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.sql\OpenWithProgids"
+                     Name="dbpp.SQLScript" Type="string" Value="" />
+    </Component>
+
     <Feature Id="Application" Title="db++" Level="1">
       <ComponentGroupRef Id="ApplicationFiles" />
+      <ComponentRef Id="SQLiteFileAssociations" />
       <ComponentRef Id="ApplicationShortcut" />
       <ComponentRef Id="ApplicationPath" />
     </Feature>

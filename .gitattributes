@@ -1,0 +1,2 @@
+# The dependency checkouts use LF even on Windows. Keep patch context identical.
+cmake/*.patch text eol=lf

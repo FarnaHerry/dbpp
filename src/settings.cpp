@@ -538,7 +538,9 @@ TraySettings LoadTraySettings(const std::string& path) {
   }
 
   const auto apply_pair = [&settings](std::string_view key, std::string_view value) {
-    if (key == kSettingTrayEnabled) {
+    if (key == kSettingFileAssociations) {
+      settings.file_associations = DecodeFileAssociations(value);
+    } else if (key == kSettingTrayEnabled) {
       settings.tray_enabled = value == "true";
     } else if (key == kSettingLightweight) {
       settings.lightweight = value == "true";
@@ -593,7 +595,7 @@ TraySettings LoadTraySettings(const std::string& path) {
           "SELECT key, value FROM settings "
           "WHERE key IN ('tray.enabled', 'tray.lightweight', 'theme.mode', 'theme.preset', "
           "'ui.language', 'mcp.enabled', 'mcp.host', 'mcp.port', 'mcp.read_only', "
-          "'query.page_size', 'redis.view_mode');",
+          "'query.page_size', 'redis.view_mode', 'files.associations');",
           -1, &stmt.stmt, nullptr) != SQLITE_OK) {
     return settings;
   }
@@ -628,7 +630,8 @@ bool SaveTraySettings(const std::string& path, const TraySettings& settings) {
       if (!stream) {
         return false;
       }
-      stream << kSettingTrayEnabled << '\t' << FlagText(settings.tray_enabled) << '\n'
+      stream << kSettingFileAssociations << '\t' << EncodeFileAssociations(settings.file_associations)
+             << '\n' << kSettingTrayEnabled << '\t' << FlagText(settings.tray_enabled) << '\n'
              << kSettingLightweight << '\t' << FlagText(settings.lightweight) << '\n'
              << kSettingThemeMode << '\t' << ThemeModeKey(settings.theme_mode) << '\n'
              << kSettingThemePreset << '\t' << ThemePresetKey(settings.theme_preset) << '\n'
@@ -677,6 +680,7 @@ bool SaveTraySettings(const std::string& path, const TraySettings& settings) {
   }
 
   const std::pair<std::string_view, std::string> entries[] = {
+      {kSettingFileAssociations, EncodeFileAssociations(settings.file_associations)},
       {kSettingTrayEnabled, std::string(FlagText(settings.tray_enabled))},
       {kSettingLightweight, std::string(FlagText(settings.lightweight))},
       {kSettingThemeMode, std::string(ThemeModeKey(settings.theme_mode))},
@@ -721,6 +725,7 @@ bool SaveTraySettings(const std::string& path, const TraySettings& settings) {
 
 void SettingsModel::Load() {
   const TraySettings settings = LoadTraySettings(path);
+  file_associations = settings.file_associations;
   tray_enabled = settings.tray_enabled;
   lightweight = settings.lightweight;
   theme_mode = settings.theme_mode;
@@ -747,6 +752,7 @@ TraySettings SettingsModel::Snapshot() const {
       .mcp_read_only = mcp_read_only.Get(),
       .default_page_size = default_page_size.Get(),
       .redis_view_mode = redis_view_mode.Get(),
+      .file_associations = file_associations.Get(),
   };
 }
 
@@ -755,6 +761,15 @@ AppThemeConfig SettingsModel::ThemeConfig() const {
       .mode = theme_mode.Get(),
       .preset = theme_preset.Get(),
   };
+}
+
+bool SettingsModel::SetFileAssociations(const FileAssociations& value) {
+  file_associations = value;
+  if (persist_setting) {
+    persist_setting(std::string(kSettingFileAssociations), EncodeFileAssociations(value));
+    return true;
+  }
+  return SaveTraySettings(path, Snapshot());
 }
 
 bool SettingsModel::SetTrayEnabled(bool enabled) {

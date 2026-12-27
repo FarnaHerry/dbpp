@@ -708,7 +708,7 @@ huxerui::Task<RegistryCatalogResult> FetchRegistryCatalogAsync(
   request.url = base_url + "/index.yaml";
   request.headers.push_back(huxerui::HttpHeader{"Accept", "application/yaml"});
   request.timeout = std::chrono::milliseconds{30000};
-  const huxerui::HttpResult<huxerui::HttpResponse> response =
+  huxerui::HttpResult<huxerui::HttpResponse> response =
       co_await http->SendAsync(std::move(request));
   if (!response.Succeeded()) {
     result.error = TrFmt("Failed to fetch driver catalog: {0}", "获取驱动目录失败: {0}",
@@ -716,19 +716,21 @@ huxerui::Task<RegistryCatalogResult> FetchRegistryCatalogAsync(
     co_return result;
   }
 
-  const huxerui::HttpResponse& http_resp = response.Value();
-  if (http_resp.status_code < 200 || http_resp.status_code >= 300) {
+  huxerui::HttpResponse http_resp = std::move(response).Value();
+  if (http_resp.StatusCode() < 200 || http_resp.StatusCode() >= 300) {
     result.error = TrFmt("Failed to fetch driver catalog: HTTP {0}",
                          "获取驱动目录失败: HTTP {0}",
-                         {std::to_string(http_resp.status_code)});
+                         {std::to_string(http_resp.StatusCode())});
     co_return result;
   }
 
-  std::string yaml_text;
-  yaml_text.resize(http_resp.body.size());
-  if (!http_resp.body.empty()) {
-    std::memcpy(yaml_text.data(), http_resp.body.data(), http_resp.body.size());
+  huxerui::IoResult<std::string> body_result = co_await http_resp.ReadStringAsync();
+  if (!body_result.Succeeded()) {
+    result.error = TrFmt("Failed to fetch driver catalog: {0}", "获取驱动目录失败: {0}",
+                         {body_result.Error().message});
+    co_return result;
   }
+  std::string yaml_text = std::move(body_result).Value();
 
   const std::string platform = CurrentPlatformTuple();
   auto parse_job = [yaml_text = std::move(yaml_text), base_url, platform]() {

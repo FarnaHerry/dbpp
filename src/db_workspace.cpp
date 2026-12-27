@@ -284,7 +284,7 @@ std::string BuildSwitchDatabaseSql(Dialect dialect, std::string_view target_data
 }
 
 std::uint64_t OpenSqlTab(const State<AppModel>& app, const State<WorkspaceModel>& workspace,
-                         std::uint64_t session_id, std::string initial_sql,
+                         std::uint64_t session_id, std::optional<std::string> initial_sql,
                          std::string custom_title, std::string initial_database) {
   const DbSession* session =
       session_id != 0 ? detail::DbFindSession(app.Get(), session_id) : nullptr;
@@ -314,8 +314,7 @@ std::uint64_t OpenSqlTab(const State<AppModel>& app, const State<WorkspaceModel>
                     ? (tab_prefix + std::to_string(ws.next_sql_index++))
                     : std::move(custom_title);
     tab.sql.editor = TextEditingValue::FromText(
-        initial_sql.empty() ? std::string{is_redis ? "PING" : "SELECT 1;"}
-                            : std::move(initial_sql));
+        initial_sql ? std::move(*initial_sql) : std::string{is_redis ? "PING" : "SELECT 1;"});
     tab.sql.target_database = resolved_db;
     tab.sql.page_size = initial_page_size;
     ws.tabs.push_back(std::move(tab));

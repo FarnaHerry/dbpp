@@ -922,15 +922,15 @@ huxerui::Task<DriverInstallResult> InstallRegistryDriverAsync(
     }
   };
   auto stream_result =
-      co_await http->SendStreamAsync(std::move(request), std::move(progress_cb));
+      co_await http->SendAsync(std::move(request), std::move(progress_cb));
   if (!stream_result.Succeeded()) {
     result.message = TrFmt("Download failed: {0}", "下载失败: {0}",
                            {stream_result.Error().message});
     co_return result;
   }
 
-  huxerui::HttpResponseStream stream = std::move(stream_result).Value();
-  const int status_code = stream.StatusCode();
+  huxerui::HttpResponse response = std::move(stream_result).Value();
+  const int status_code = response.StatusCode();
   if (status_code < 200 || status_code >= 300) {
     result.message = TrFmt("Download rejected: HTTP {0}", "下载被拒绝: HTTP {0}",
                            {std::to_string(status_code)});
@@ -946,7 +946,7 @@ huxerui::Task<DriverInstallResult> InstallRegistryDriverAsync(
   }
 
   huxerui::AsyncOutputStream output_stream = std::move(opened_output).Value();
-  auto copied = co_await stream.Body().CopyToAsync(output_stream, 64U * 1024U);
+  auto copied = co_await response.Body().CopyToAsync(output_stream, 64U * 1024U);
   if (!copied.Succeeded()) {
     result.message = TrFmt("Failed to save archive: {0}", "保存安装包失败: {0}",
                            {copied.Error().message});

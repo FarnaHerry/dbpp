@@ -23,6 +23,8 @@ using namespace dbpp::ui;
 
 namespace {
 
+constexpr char kRunStatementIcon[] = "run-statement";
+
 std::size_t Utf8SequenceLength(unsigned char lead) noexcept {
   if (lead < 0x80U) return 1;
   if ((lead & 0xE0U) == 0xC0U) return 2;
@@ -284,11 +286,12 @@ public:
   }
 
   Task<void> ProvideDecorations(DecorationContext context, DecorationReceiver receiver) override {
-    if (!context.document_text || receiver.IsCancelled()) {
+    if (!context.document.IsValid() || receiver.IsCancelled()) {
       co_return;
     }
     const Dialect dialect = static_cast<Dialect>(dialect_.load(std::memory_order_acquire));
-    const std::string_view doc(*context.document_text);
+    const std::string text = context.document.GetText();
+    const std::string_view doc(text);
     DecorationResult result;
     result.gutter_icons.mode = ApplyMode::ReplaceAll;
     result.syntax_spans.mode = ApplyMode::ReplaceRange;
@@ -308,7 +311,7 @@ public:
       }
       if (scan_line != last_icon_line) {
         last_icon_line = scan_line;
-        result.gutter_icons.values[scan_line].push_back(GutterIcon{2});
+        result.gutter_icons.values[scan_line].push_back(GutterIcon{kRunStatementIcon});
       }
     }
 
@@ -532,8 +535,8 @@ std::vector<std::string> StatementsStartingOnLine(std::string_view script, Diale
   const ImageAsset play_icon = UseImage(app::images::play_gutter);
   const auto install_icon_provider = [controller, play_icon, can_execute] {
     (void)controller.SetEditorIconProvider(
-        [play_icon, can_execute](std::int32_t icon_id) -> std::optional<ImageAsset> {
-          if (icon_id == 2 && can_execute) {
+        [play_icon, can_execute](std::string_view icon_id) -> std::optional<ImageAsset> {
+          if (icon_id == kRunStatementIcon && can_execute) {
             return play_icon;
           }
           return std::nullopt;
@@ -604,7 +607,7 @@ std::vector<std::string> StatementsStartingOnLine(std::string_view script, Diale
               [controller, fallback_text = text, dialect, can_execute,
                on_run_statements = std::move(on_run_statements)](
                   const GutterIconClickEvent& ev) {
-                if (!can_execute || !on_run_statements) {
+                if (ev.icon_id != kRunStatementIcon || !can_execute || !on_run_statements) {
                   return;
                 }
                 std::string live = fallback_text;

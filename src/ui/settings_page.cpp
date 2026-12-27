@@ -122,6 +122,115 @@ using namespace dbpp::ui;
          Border{semantic.border_subtle, 1.0F}, Padding{EdgeInsets::Symmetric(12.0F, 12.0F)});
 }
 
+[[huxerui::composable]] View FileAssociationSettings() {
+  const auto settings = UseService<SettingsModel>();
+  const auto tasks = UseApplicationTaskScope();
+  const auto report = UseState(AssociationReport{.settings = settings->file_associations.Get()});
+  const auto draft = UseState(report.Get().settings.selected);
+  const auto update = [settings, tasks, report, draft](bool apply) {
+    if (settings->applying_associations.Get()) {
+      return;
+    }
+    settings->applying_associations = true;
+    tasks.Launch([settings, report, draft, apply, requested = draft.Get()]() -> Task<void> {
+      const auto saved = report.Get().settings;
+      auto job = [saved, requested, apply] {
+        return apply ? ApplyFileAssociations(saved, requested) : QueryFileAssociations(saved);
+      };
+      AssociationReport result{.settings = saved};
+      try {
+        result = co_await RunWorker(std::move(job));
+        if (apply && result.settings != settings->file_associations.Get() &&
+            !settings->SetFileAssociations(result.settings)) {
+          result.status = AssociationStatus::Failed;
+        }
+      } catch (const std::exception&) {
+        result.status = AssociationStatus::Failed;
+      }
+      draft = result.settings.selected;
+      report = std::move(result);
+      settings->applying_associations = false;
+    });
+  };
+  Lifecycle([update] {
+    update(false);
+    return [] {};
+  });
+
+  const bool busy = settings->applying_associations.Get();
+  const auto& state = report.Get();
+  const bool changed = draft.Get() != state.settings.selected;
+  Views items;
+  items.Add(Text(app::strings::settings_nav_files, TextRole::Title));
+  items.Add(MutedText(UseString(app::strings::settings_files_hint)));
+  items.Add(Divider());
+  for (std::size_t i = 0; i < kAssociatedExtensions.size(); ++i) {
+    const std::string extension(kAssociatedExtensions[i]);
+    Views row;
+    row.Add(Checkbox(extension, draft.Get()[i])
+                .OnChanged([draft, i](bool value) {
+                  draft.Update([i, value](ExtensionSelection& selection) { selection[i] = value; });
+                })
+                .With(Enabled{!busy}, Frame{.min_width = 108.0F}));
+    Views details;
+    if (extension == ".sql") {
+      details.Add(MutedText(UseString(app::strings::settings_files_sql)));
+    }
+    if (!state.current_apps[i].empty()) {
+      details.Add(MutedText(UseString(app::strings::settings_files_current, state.current_apps[i])));
+    }
+#ifdef _WIN32
+    if (!draft.Get()[i] && !state.settings.previous[i].empty() &&
+        (state.settings.selected[i] || state.current_apps[i] == "db++")) {
+      details.Add(MutedText(UseString(app::strings::settings_files_restore, state.settings.previous[i])));
+    }
+#endif
+    if (details.Size() > 0) {
+      row.Add(Column{std::move(details)}.With(Grow(1.0F), Spacing{2.0F}));
+    }
+    items.Add(Row{std::move(row)}.With(CrossAlign{CrossAxisAlignment::Center}, Spacing{8.0F})
+                  .Key("association-" + extension));
+  }
+  items.Add(Divider());
+  items.Add(Row{
+      ActionButton(Button(app::strings::action_apply)
+                       .OnClick([update] { update(true); })
+                       .With(Enabled{!busy && changed}),
+                   ButtonTone::Primary),
+      ActionButton(Button(app::strings::action_refresh)
+                       .OnClick([update] { update(false); })
+                       .With(Enabled{!busy})),
+  }.With(Spacing{8.0F}, CrossAlign{CrossAxisAlignment::Center}));
+#ifdef _WIN32
+  items.Add(MutedText(UseString(app::strings::settings_files_windows)));
+#endif
+  if (busy) {
+    items.Add(MutedText(UseString(app::strings::settings_files_busy)));
+  } else if (!changed) {
+    switch (state.status) {
+      case AssociationStatus::Applied:
+        items.Add(MutedText(UseString(app::strings::settings_files_applied)));
+        break;
+      case AssociationStatus::ConfirmInSystem:
+        items.Add(Caption(UseString(app::strings::settings_files_confirm)));
+        break;
+      case AssociationStatus::Failed:
+        items.Add(ErrorText(UseString(app::strings::settings_files_failed, state.failed_extensions)));
+        break;
+      case AssociationStatus::NoPrevious:
+        items.Add(ErrorText(UseString(app::strings::settings_files_no_previous, state.failed_extensions)));
+        break;
+      case AssociationStatus::SharedType:
+        items.Add(ErrorText(UseString(app::strings::settings_files_shared, state.failed_extensions)));
+        break;
+      case AssociationStatus::Ready:
+        break;
+    }
+  }
+  return Column{std::move(items)}.With(Frame{.max_width = 640.0F}, Spacing{10.0F},
+                                       CrossAlign{CrossAxisAlignment::Stretch});
+}
+
 [[huxerui::composable]] View SettingsPage(NotifyFn notify,
                                           std::function<void(std::int64_t)> on_page_size_applied) {
   const auto settings = UseService<SettingsModel>();
@@ -189,7 +298,7 @@ using namespace dbpp::ui;
       co_await Delay(std::chrono::duration<double>{duration});
       animating.Get()->animating = false;
     });
-    const TransitionSpec reveal{CircularRevealTransition{}, TweenSpec{motion.slow}};
+    const Transition reveal{CircularRevealTransition{}, TweenSpec{motion.slow}};
     transition.RunFromCurrentInteraction(current_dark ? reveal.Reversed() : reveal,
                                          std::move(mutation));
   };
@@ -201,15 +310,20 @@ using namespace dbpp::ui;
               TintedIcon(app::images::palette,
                          active_section == 0 ? spec.colors.primary : spec.colors.on_surface_variant,
                          16.0F)),
-      NavItem(UseString(app::strings::settings_nav_mcp), {}, active_section == 1,
+      NavItem(UseString(app::strings::settings_nav_files), {}, active_section == 1,
               [section] { section = 1; }, {}, std::nullopt,
-              TintedIcon(app::images::mcp,
+              TintedIcon(app::images::folder,
                          active_section == 1 ? spec.colors.primary : spec.colors.on_surface_variant,
                          16.0F)),
-      NavItem(UseString(app::strings::settings_nav_about), {}, active_section == 2,
+      NavItem(UseString(app::strings::settings_nav_mcp), {}, active_section == 2,
               [section] { section = 2; }, {}, std::nullopt,
-              TintedIcon(app::images::info,
+              TintedIcon(app::images::mcp,
                          active_section == 2 ? spec.colors.primary : spec.colors.on_surface_variant,
+                         16.0F)),
+      NavItem(UseString(app::strings::settings_nav_about), {}, active_section == 3,
+              [section] { section = 3; }, {}, std::nullopt,
+              TintedIcon(app::images::info,
+                         active_section == 3 ? spec.colors.primary : spec.colors.on_surface_variant,
                          16.0F)),
       Spacer(),
   }.With(Frame{.width = 188.0F}, Padding{EdgeInsets::Symmetric(8.0F, 8.0F)}, Spacing{4.0F},
@@ -359,6 +473,8 @@ using namespace dbpp::ui;
         MutedText(UseString(app::strings::settings_footer)),
     }.With(Frame{.max_width = 640.0F}, Spacing{10.0F}, CrossAlign{CrossAxisAlignment::Stretch});
   } else if (active_section == 1) {
+    right_pane = FileAssociationSettings();
+  } else if (active_section == 2) {
     const McpServerStatus mcp_status =
         mcp_service ? mcp_service->status.Get() : McpServerStatus{};
     const bool mcp_enabled = settings->mcp_enabled.Get();
@@ -582,7 +698,8 @@ using namespace dbpp::ui;
                      std::move(right_pane).With(Grow(1.0F)),
                      Spacer(),
                  }.With(Padding{EdgeInsets::Symmetric(20.0F, 16.0F)}))
-          .With(Grow(1.0F)),
+          .FillViewport()
+          .With(Grow(1.0F), ScrollBar()),
   }.With(Grow(1.0F), CrossAlign{CrossAxisAlignment::Stretch});
 }
 

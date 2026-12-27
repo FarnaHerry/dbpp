@@ -38,7 +38,7 @@ struct TrayRuntime : std::enable_shared_from_this<TrayRuntime> {
   std::string presentation_key;
   std::optional<std::pair<int, bool>> applied_menu_theme;
   std::function<void(InstanceOpenRequest)> open_request_handler;
-  std::optional<InstanceOpenRequest> pending_open_request;
+  std::vector<InstanceOpenRequest> pending_open_requests;
 
   void ShowWindow();
   void HideWindow();
